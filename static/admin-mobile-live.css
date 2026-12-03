@@ -71,17 +71,6 @@
   #mobile-admin-live .app-title { margin: 0; font-size: 1.28rem; font-weight: 650; letter-spacing: .02em; }
   #mobile-admin-live .app-subtitle { margin: 4px 0 0; color: #e2e8f0; font-size: .84rem; }
 
-  #mobile-admin-live .top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-  #mobile-admin-live .header-logout-btn {
-    width: 44px; height: 44px; display: grid; place-items: center; padding: 0;
-    border-radius: 14px; border: 1px solid rgba(248,113,113,.35);
-    color: #fecaca; background: rgba(127,29,29,.26); cursor: pointer;
-  }
-  #mobile-admin-live .header-logout-btn svg {
-    width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
-    stroke-linecap: round; stroke-linejoin: round;
-  }
-  #mobile-admin-live .header-logout-btn:active { transform: scale(.94); }
   #mobile-admin-live .bell-slot { min-width: 44px; min-height: 44px; }
   #mobile-admin-live .bell-slot .bell-container {
     width: 44px; height: 44px; margin: 0; border-radius: 14px;

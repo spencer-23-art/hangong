@@ -6,7 +6,7 @@
   <title>培训信息录入系统 - 管理后台</title>
   <link rel="stylesheet" href="/static/css/style.css?v=1.0.6">
   <link rel="stylesheet" href="/static/css/mobile-app.css?v=1.1.0">
-  <link rel="stylesheet" href="/static/admin-mobile-live.css?v=1.0.12">
+  <link rel="stylesheet" href="/static/admin-mobile-live.css?v=1.0.11">
   <style>
     #img-modal { z-index: 3000; }
     /* 消息小铃铛与响应式消息审批 UI 样式 */
@@ -259,10 +259,6 @@
     html:not(.is-primary-admin) button[onclick^="mobileAdminRunCleanup("] {
       display: none !important;
     }
-    html:not(.is-primary-admin) #nav-config,
-    html:not(.is-primary-admin) #side-nav-config,
-    html:not(.is-primary-admin) #admin-content-config,
-    html:not(.is-primary-admin) .app-tab[data-tab="config"],
     html:not(.is-primary-admin) #cfg-menu-cleanup,
     html:not(.is-primary-admin) #cfg-panel-cleanup,
     html:not(.is-primary-admin) #sub-admins-section {
@@ -1498,12 +1494,6 @@
           const storage = localStorage.getItem('token') ? localStorage : sessionStorage;
           storage.setItem('username', currentAdminUsername);
           updateAdminMenuTitle();
-          if (currentAdminUsername !== 'admin') {
-            const configContent = document.getElementById('admin-content-config');
-            if (configContent && configContent.classList.contains('active')) {
-              switchAdminTab('records');
-            }
-          }
           if (typeof window.mobileAdminRefreshPermissions === 'function') window.mobileAdminRefreshPermissions();
         }
       } catch (err) {
@@ -1939,9 +1929,6 @@
     
 
     function switchAdminTab(tab) {
-      if (tab === 'config' && currentAdminUsername !== 'admin') {
-        tab = 'records';
-      }
       if (typeof setMobileTab === 'function') setMobileTab(tab);
       document.querySelectorAll('.admin-nav-item').forEach(function(item) { item.classList.remove('active'); });
       document.querySelectorAll('.sidebar-menu-item').forEach(function(item) { item.classList.remove('active'); });
@@ -4090,9 +4077,7 @@
     // 首次进入默认加载数据
     async function initPage() {
       await loadCompanies();
-      if (currentAdminUsername === 'admin') {
-        await loadSystemConfig(); // 加载配置（初始化工种及区域选项）
-      }
+      await loadSystemConfig(); // 加载配置（初始化工种及区域选项）
       await loadRecords();
       await loadBadgeCount();
     }
@@ -4611,10 +4596,6 @@
     }
 
     function switchConfigSubTab(subTab) {
-      if (currentAdminUsername !== 'admin') {
-        showAlert('error', '仅超级管理员可以查看或修改系统设置');
-        return;
-      }
       document.querySelectorAll('.config-sub-panel').forEach(p => p.style.display = 'none');
       document.getElementById('cfg-panel-' + subTab).style.display = 'block';
       document.querySelectorAll('.config-menu-item').forEach(item => {
@@ -4681,10 +4662,6 @@
     }
     
     async function addExamSubject() {
-      if (currentAdminUsername !== 'admin') {
-        showAlert('error', '仅超级管理员可以查看或修改系统设置');
-        return;
-      }
       const input = document.getElementById('cfg-new-subject');
       const name = input.value.trim();
       if (!name) {
@@ -4741,7 +4718,6 @@
     }
 
     async function loadSystemConfig() {
-      if (currentAdminUsername !== 'admin') return;
       try {
         const response = await fetch('/api/admin/config', {
           headers: { 'Authorization': token }
@@ -4767,10 +4743,6 @@
     }
 
     async function saveSystemConfig() {
-      if (currentAdminUsername !== 'admin') {
-        showAlert('error', '仅超级管理员可以查看或修改系统设置');
-        return;
-      }
       const startTime = document.getElementById('cfg-start-time').value;
       const endTime = document.getElementById('cfg-end-time').value;
       if (!startTime || !endTime) {
@@ -4889,11 +4861,6 @@
     }
 
     async function uploadExamBank(examType, inputEl) {
-      if (currentAdminUsername !== 'admin') {
-        if (inputEl) inputEl.value = '';
-        showAlert('error', '仅超级管理员可以查看或修改系统设置');
-        return;
-      }
       const file = inputEl.files[0];
       if (!file) return;
       
@@ -4954,10 +4921,6 @@
 
     // 修改管理员密码
     async function changeAdminPassword() {
-      if (currentAdminUsername !== 'admin') {
-        showAlert('error', '仅超级管理员可以查看或修改系统设置');
-        return;
-      }
       const oldPwd = document.getElementById('cfg-old-pwd').value.trim();
       const newPwd = document.getElementById('cfg-new-pwd').value.trim();
       const newPwdConfirm = document.getElementById('cfg-new-pwd-confirm').value.trim();
@@ -5004,10 +4967,6 @@
     }
 
     async function saveAdminRealName() {
-      if (currentAdminUsername !== 'admin') {
-        showAlert('error', '仅超级管理员可以查看或修改系统设置');
-        return;
-      }
       const realName = document.getElementById('cfg-admin-realname').value.trim();
       if (!realName) {
         alert('请填写姓名，合格证将以此作为批准人。');
@@ -5383,7 +5342,7 @@
     <button class="app-tab" type="button" data-tab="config" aria-selected="false" onclick="switchAdminTab('config'); setMobileTab('config')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.1 2.1-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56v.1h-3v-.1A1.7 1.7 0 0 0 10.7 18.6a1.7 1.7 0 0 0-1.88.34l-.06.06-2.1-2.1.06-.06A1.7 1.7 0 0 0 7.06 15 1.7 1.7 0 0 0 5.5 14H5.4v-3h.1A1.7 1.7 0 0 0 7.06 10a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.1-2.1.06.06A1.7 1.7 0 0 0 10.7 6.36a1.7 1.7 0 0 0 1.03-1.56V4.7h3v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.1 2.1-.06.06A1.7 1.7 0 0 0 19.4 10a1.7 1.7 0 0 0 1.56 1h.1v3h-.1A1.7 1.7 0 0 0 19.4 15Z"></path></svg><span class="app-tab-label">设置</span></button>
   </nav>
   <section id="mobile-admin-live" aria-label="培训管理移动端"></section>
-  <script src="/static/admin-mobile-live.js?v=1.0.16"></script>
+  <script src="/static/admin-mobile-live.js?v=1.0.15"></script>
 
 </body>
 </html>
