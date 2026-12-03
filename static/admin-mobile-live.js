@@ -135,9 +135,12 @@
     return list;
   }
   function rootHeader() {
+    var logoutBtn = isPrimaryAdmin()
+      ? ''
+      : '<button class="header-logout-btn" type="button" aria-label="退出登录" title="退出登录" onclick="mobileAdminLogout()">' + icon('logout') + '</button>';
     return '<header class="app-top">' +
       '<div class="status-row"><span>管理端</span><span>焊工考试平台</span></div>' +
-      '<div class="top-row"><div><h1 class="app-title">焊工考试平台</h1><p class="app-subtitle">人员记录、注册管理与考试信息</p></div><div id="mobile-live-bell-slot" class="bell-slot"></div></div>' +
+      '<div class="top-row"><div><h1 class="app-title">焊工考试平台</h1><p class="app-subtitle">人员记录、注册管理与考试信息</p></div><div class="top-actions"><div id="mobile-live-bell-slot" class="bell-slot"></div>' + logoutBtn + '</div></div>' +
       '</header>';
   }
   function recordPanel() {
@@ -311,6 +314,7 @@
       '<div class="card-footer"><span class="record-time">审批请点右上角铃铛</span><span class="mobile-actions"><button class="small-action" type="button" onclick="openEditUserModal(' + Number(u.id) + ',' + jsArg(u.username) + ',' + jsArg(u.real_name) + ',' + jsArg(u.company) + ')">编辑</button><button class="small-action warning-action" type="button" onclick="mobileAdminSetUserStatus(' + Number(u.id) + ',' + jsArg(toggleStatus) + ')">' + toggleLabel + '</button><button class="small-action danger-action" type="button" onclick="handleDeleteUser(' + Number(u.id) + ')">删除</button></span></div></article>';
   }
   function settingsPanel() {
+    if (!isPrimaryAdmin()) return '';
     if (state.settingsView !== 'home') return settingsDetailPanel();
     var config = state.settings.config;
     var start = config ? config.start_time : '--';
@@ -402,12 +406,17 @@
     return settingsDetailHeader('管理员账户', '维护签发姓名及密码') + '<div class="sheet settings-form"><label>姓名（用于合格证批准人）<input id="mobile-profile-name" type="text" maxlength="50" value="' + esc(state.settings.profileName) + '" placeholder="请输入姓名"></label><button class="settings-primary" type="button" onclick="mobileAdminSaveProfileName()">保存姓名</button><label>当前密码<input id="mobile-password-old" type="password" autocomplete="current-password"></label><label>新密码<input id="mobile-password-new" type="password" autocomplete="new-password" placeholder="至少 6 位"></label><label>确认新密码<input id="mobile-password-confirm" type="password" autocomplete="new-password"></label><button class="settings-primary" type="button" onclick="mobileAdminChangePassword()">保存新密码</button></div>';
   }
   function nav() {
-    var tabs = [['records', '记录', 'records'], ['pending', '注册', 'users'], ['settings', '设置', 'settings']];
+    var tabs = [['records', '记录', 'records'], ['pending', '注册', 'users']];
+    if (isPrimaryAdmin()) tabs.push(['settings', '设置', 'settings']);
     return '<nav class="app-nav" aria-label="移动管理导航">' + tabs.map(function (tab) { return '<button class="nav-item ' + (state.tab === tab[0] ? 'is-active' : '') + '" type="button" onclick="mobileAdminGo(\'' + tab[0] + '\')">' + icon(tab[2]) + '<span>' + tab[1] + '</span></button>'; }).join('') + '</nav>';
   }
   function render() {
     if (!isMobile()) return;
-    root.innerHTML = '<div class="phone">' + rootHeader() + '<main class="content">' + recordPanel() + pendingPanel() + settingsPanel() + '</main>' + nav() + '</div>';
+    if (!isPrimaryAdmin() && state.tab === 'settings') {
+      state.tab = 'records';
+      state.settingsView = 'home';
+    }
+    root.innerHTML = '<div class="phone">' + rootHeader() + '<main class="content">' + recordPanel() + pendingPanel() + (isPrimaryAdmin() ? settingsPanel() : '') + '</main>' + nav() + '</div>';
     moveBell(true);
   }
   function moveBell(toMobile) {
@@ -444,9 +453,14 @@
   }
   wrap('renderRecords', function () { if (isMobile() && state.tab === 'records') render(); });
   wrap('renderPendingUsers', function () { if (isMobile() && state.tab === 'pending') render(); });
-  wrap('switchAdminTab', function (tab) { if (!isMobile()) return; state.tab = tab === 'config' ? 'settings' : tab; render(); });
+  wrap('switchAdminTab', function (tab) {
+    if (!isMobile()) return;
+    state.tab = tab === 'config' ? (isPrimaryAdmin() ? 'settings' : 'records') : tab;
+    render();
+  });
 
   window.mobileAdminGo = function (tab) {
+    if (tab === 'settings' && !isPrimaryAdmin()) tab = 'records';
     state.tab = tab;
     state.downloadOpen = false;
     if (tab === 'settings') { if (!state.settings.config) loadSettingsCore(); render(); return; }
@@ -595,6 +609,7 @@
     return result;
   }
   async function loadSettingsCore() {
+    if (!isPrimaryAdmin()) return;
     try {
       state.settings.error = '';
       var result = await requestSettings('/api/admin/config', { headers: authHeaders() });
@@ -635,7 +650,8 @@
     if (isMobile() && state.tab === 'settings' && state.settingsView === 'password') render();
   }
   window.mobileAdminOpenSettings = function (view) {
-    if (!isPrimaryAdmin() && (view === 'admins' || view === 'cleanup')) {
+    if (!isPrimaryAdmin()) {
+      state.tab = 'records';
       state.settingsView = 'home';
       render();
       return;
@@ -653,7 +669,10 @@
     render();
   };
   window.mobileAdminRefreshPermissions = function () {
-    if (!isPrimaryAdmin() && (state.settingsView === 'admins' || state.settingsView === 'cleanup')) state.settingsView = 'home';
+    if (!isPrimaryAdmin()) {
+      state.settingsView = 'home';
+      if (state.tab === 'settings') state.tab = 'records';
+    }
     if (isMobile()) render();
   };
   window.mobileAdminSetCleanupDate = function (kind, value) {
@@ -735,6 +754,7 @@
     render();
   };
   window.mobileAdminSaveSettingsCore = async function () {
+    if (!isPrimaryAdmin()) return;
     var config = state.settings.config;
     var start = document.getElementById('mobile-config-start');
     var end = document.getElementById('mobile-config-end');
@@ -757,6 +777,7 @@
     render();
   };
   window.mobileAdminAddExamSubject = async function () {
+    if (!isPrimaryAdmin()) return;
     var input = document.getElementById('mobile-bank-subject');
     var name = input ? input.value.trim() : '';
     if (!name) { setSettingsMessage('请输入科目名称', true); render(); return; }
@@ -768,6 +789,7 @@
     } catch (error) { setSettingsMessage(error.message || '新增科目失败', true); render(); }
   };
   window.mobileAdminDeleteExamSubject = async function (name) {
+    if (!isPrimaryAdmin()) return;
     if (!confirm('确定删除科目“' + name + '”吗？题库文件会保留，但该科目不能再用于考试。')) return;
     try {
       var formData = new FormData(); formData.append('name', name);
@@ -777,6 +799,7 @@
     } catch (error) { setSettingsMessage(error.message || '删除科目失败', true); render(); }
   };
   window.mobileAdminUploadExamSubject = async function (name, input) {
+    if (!isPrimaryAdmin()) { if (input) input.value = ''; return; }
     var file = input && input.files ? input.files[0] : null;
     if (!file) return;
     try {
@@ -826,6 +849,7 @@
     } catch (error) { setSettingsMessage(error.message || '删除二级管理员失败', true); render(); }
   };
   window.mobileAdminChangePassword = async function () {
+    if (!isPrimaryAdmin()) return;
     var oldPassword = (document.getElementById('mobile-password-old') || {}).value || '';
     var newPassword = (document.getElementById('mobile-password-new') || {}).value || '';
     var confirmPassword = (document.getElementById('mobile-password-confirm') || {}).value || '';
@@ -842,6 +866,7 @@
     } catch (error) { setSettingsMessage(error.message || '修改密码失败', true); render(); }
   };
   window.mobileAdminSaveProfileName = async function () {
+    if (!isPrimaryAdmin()) return;
     var input = document.getElementById('mobile-profile-name');
     var name = input ? input.value.trim() : '';
     if (!name) { setSettingsMessage('请填写签发姓名', true); render(); return; }

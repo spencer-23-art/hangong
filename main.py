@@ -585,10 +585,10 @@ def _parse_cleanup_dates(start_date: str, end_date: str):
     return start.isoformat(), end.isoformat()
 
 
-def _require_primary_admin(admin):
-    """Destructive management actions are limited to the primary administrator."""
+def _require_primary_admin(admin, detail: str = "仅超级管理员可以执行删除操作"):
+    """Destructive or system-settings actions are limited to the primary administrator."""
     if admin['username'] != 'admin':
-        raise HTTPException(status_code=403, detail="仅超级管理员可以执行删除操作")
+        raise HTTPException(status_code=403, detail=detail)
 
 
 def _managed_upload_path(path: str):
@@ -3476,6 +3476,7 @@ async def upload_exam_bank(
     admin = Depends(get_admin_user)
 ):
     """管理员上传 xlsx 题库文件，替换 shiti/ 目录中的对应文件"""
+    _require_primary_admin(admin, "仅超级管理员可以查看或修改系统设置")
     exam_file_map = get_exam_file_map()
     target_filename = exam_file_map.get(exam_type)
     if not target_filename:
@@ -4388,9 +4389,10 @@ def get_exam_subjects():
         save_exam_subjects_list(subjects)
     return {"code": 200, "data": subjects}
 
-# 增加新考试科目（仅管理员）
+# 增加新考试科目（仅超级管理员）
 @app.post("/api/admin/add_exam_subject")
 def add_exam_subject(name: str = Form(...), admin = Depends(get_admin_user)):
+    _require_primary_admin(admin, "仅超级管理员可以查看或修改系统设置")
     name = name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="科目名称不能为空")
@@ -4548,6 +4550,7 @@ def cleanup_storage(
 
 @app.get("/api/admin/config")
 def get_configs_api(admin = Depends(get_admin_user)):
+    _require_primary_admin(admin, "仅超级管理员可以查看或修改系统设置")
     default_jobs = '普工,木工,泥工,钢筋工,电焊工,电工,安拆工,塔吊司机,吊车司机,信号工,电梯司机,管理人员,安全员'
     return {
         "code": 200,
@@ -4559,7 +4562,7 @@ def get_configs_api(admin = Depends(get_admin_user)):
         }
     }
 
-# 修改考试配置（仅管理员）
+# 修改考试配置（仅超级管理员）
 @app.post("/api/admin/config")
 def save_config_api(
     start_time: str = Form(...),
@@ -4568,6 +4571,7 @@ def save_config_api(
     job_types: str = Form(""),
     admin = Depends(get_admin_user)
 ):
+    _require_primary_admin(admin, "仅超级管理员可以查看或修改系统设置")
     if len(start_time) == 5:
         start_time = f"{start_time}:00"
     if len(end_time) == 5:
@@ -4594,13 +4598,14 @@ def save_config_api(
     finally:
         conn.close()
 
-# 修改管理员密码（仅管理员）
+# 修改管理员密码（仅超级管理员）
 @app.post("/api/admin/update_password")
 def update_admin_password(
     old_password: str = Form(...),
     new_password: str = Form(...),
     admin = Depends(get_admin_user)
 ):
+    _require_primary_admin(admin, "仅超级管理员可以查看或修改系统设置")
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     try:
@@ -4627,6 +4632,7 @@ def update_admin_password(
 
 @app.post("/api/admin/profile/name")
 def update_admin_profile_name(real_name: str = Form(...), admin = Depends(get_admin_user)):
+    _require_primary_admin(admin, "仅超级管理员可以查看或修改系统设置")
     clean_name = real_name.strip()
     if not clean_name:
         raise HTTPException(status_code=400, detail="姓名不能为空")
