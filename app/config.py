@@ -7,7 +7,9 @@ UPLOAD_DIR = 'uploads'
 TEMP_IDS_DIR = os.path.join(UPLOAD_DIR, 'temp_ids')
 IDCARD_SAVE_DIR = os.path.join(UPLOAD_DIR, 'idcards')
 CARDS_DIR = os.path.join(UPLOAD_DIR, 'cards')
+SIGNATURES_DIR = os.path.join(UPLOAD_DIR, 'signatures')
 
 os.makedirs(TEMP_IDS_DIR, exist_ok=True)
 os.makedirs(IDCARD_SAVE_DIR, exist_ok=True)
 os.makedirs(CARDS_DIR, exist_ok=True)
+os.makedirs(SIGNATURES_DIR, exist_ok=True)

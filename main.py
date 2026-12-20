@@ -26,6 +26,7 @@ import os
 import io
 import re
 import json
+import base64
 import sqlite3
 import shutil
 import hmac
@@ -36,6 +37,7 @@ import zipfile
 import urllib.parse
 import subprocess
 import tempfile
+from typing import Optional
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
@@ -43,6 +45,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header, Depe
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+import numpy as np
 import openpyxl
 import csv
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -75,7 +78,12 @@ except Exception as e:
 
 
 # D6: 统一从 app.config 引用路径常量，避免多处重复定义
-from app.config import DB_PATH, UPLOAD_DIR, TEMP_IDS_DIR, REDIS_URL, CARDS_DIR
+from app.config import DB_PATH, UPLOAD_DIR, TEMP_IDS_DIR, REDIS_URL, CARDS_DIR, SIGNATURES_DIR
+from app.archive_pdf import (
+    build_employee_archive_data,
+    archive_to_public_dict,
+    render_employee_archive_pdf,
+)
 
 TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), 'templates')
 INFO_CARD_TEMPLATE = os.path.join(TEMPLATE_DIR, 'information_card.docx')
@@ -362,9 +370,9 @@ def generate_qualification_certificate(record, exam, issuer_name, issued_at):
 
 # 默认考试科目（供首次初始化及回退使用）。R3：原本在 5 处重复，现统一为常量。
 DEFAULT_EXAM_SUBJECTS = [
-    {"name": "普工", "file": "普工试题(1).xlsx"},
     {"name": "焊工", "file": "焊工题库(1).xlsx"},
     {"name": "探伤", "file": "探伤.xlsx"},
+    {"name": "普工", "file": "普工试题(1).xlsx"},
     {"name": "高处作业", "file": "高处作业(1).xlsx"},
     {"name": "吊装作业", "file": "吊装作业.xlsx"},
     {"name": "电工", "file": "电工题库.xlsx"},
@@ -373,6 +381,7 @@ DEFAULT_EXAM_SUBJECTS = [
 
 # 考试及格线：达到该分数后，该人员的同一科目不再允许重新答题。
 EXAM_PASSING_SCORE = 90
+EXAM_SIGNATURE_REQUIRED_SINCE = os.getenv("HANGONG_EXAM_SIGNATURE_REQUIRED_SINCE", "2026-12-20 00:00:00").strip()
 
 def get_exam_file_map() -> dict:
     """读取 configs 中的考试科目配置，返回 {科目名: 文件名} 映射；缺失或损坏时回退默认。"""
@@ -500,6 +509,65 @@ def verify_token(token: str) -> dict:
     except Exception:
         return None
 
+
+def generate_exam_sign_token(exam_record_id: int, name: str, id_last6: str, expire_seconds: int = 86400) -> str:
+    """签发考试合格后签字专用短期 HMAC token。"""
+    issued_at = int(time.time())
+    expire_at = issued_at + int(expire_seconds)
+    encoded_name = urllib.parse.quote((name or '').strip(), safe='')
+    payload = f"examsign:{int(exam_record_id)}:{encoded_name}:{(id_last6 or '').strip()}:{expire_at}"
+    signature = hmac.new(SECRET_KEY, payload.encode('utf-8'), hashlib.sha256).hexdigest()
+    return f"{payload}:{signature}"
+
+
+def verify_exam_sign_token(token: str, exam_record_id: int) -> dict:
+    """校验考试签字 token 签名、过期时间与目标考卷 ID。"""
+    try:
+        parts = (token or '').split(":")
+        if len(parts) != 6 or parts[0] != "examsign":
+            return None
+        _, rec_id, enc_name, id_last6, expire_at, signature = parts
+        payload = f"examsign:{rec_id}:{enc_name}:{id_last6}:{expire_at}"
+        expected_signature = hmac.new(SECRET_KEY, payload.encode('utf-8'), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_signature, signature):
+            return None
+        if int(time.time()) > int(expire_at):
+            return None
+        if int(rec_id) != int(exam_record_id):
+            return None
+        return {
+            "exam_record_id": int(rec_id),
+            "name": urllib.parse.unquote(enc_name),
+            "id_last6": id_last6,
+        }
+    except Exception:
+        return None
+
+
+def _resolve_user_from_token_or_header(token: Optional[str] = None, authorization: Optional[str] = None, require_admin: bool = False):
+    """兼容 URL ?token= 与 Authorization 请求头解析当前登录用户。"""
+    auth_token = token or authorization
+    if not auth_token:
+        raise HTTPException(status_code=401, detail="请重新登录")
+    token_info = verify_token(auth_token)
+    if not token_info:
+        raise HTTPException(status_code=401, detail="请重新登录")
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM users WHERE id = ? AND username = ?",
+            (token_info.get("id"), token_info.get("username")),
+        )
+        user = cursor.fetchone()
+    if not user:
+        raise HTTPException(status_code=401, detail="请重新登录")
+    if user['status'] != 'approved' and user['role'] != 'admin':
+        raise HTTPException(status_code=403, detail="账号尚未被审批通过，请耐心等待")
+    if require_admin and user['role'] != 'admin':
+        raise HTTPException(status_code=403, detail="无管理员权限")
+    return user
+
 def get_config(key: str, default: str) -> str:
     try:
         with get_db() as conn:
@@ -603,6 +671,79 @@ def _managed_upload_path(path: str):
     except ValueError:
         return None
     return candidate if os.path.isfile(candidate) else None
+
+
+def _remove_managed_upload(path: str):
+    """Safely delete a managed file inside uploads/ if it exists."""
+    managed = _managed_upload_path(path)
+    if managed:
+        try:
+            os.remove(managed)
+        except Exception:
+            pass
+
+
+def _is_qualified_exam_row(ex) -> bool:
+    """判定单条考试记录是否满足合格条件：签字上线前合格即可，上线后必须合格且含有效签名。"""
+    if not ex or int(ex['score'] or 0) < EXAM_PASSING_SCORE:
+        return False
+    sig_path = (ex['signature_path'] or '').strip() if 'signature_path' in ex.keys() else ''
+    if _managed_upload_path(sig_path):
+        return True
+    created = str(ex['created_at'] or '').strip().replace('T', ' ')[:19]
+    return bool(created) and created < EXAM_SIGNATURE_REQUIRED_SINCE
+
+
+def _enrich_records_exam_metadata(cursor, records: list):
+    """批量补全焊工记录的理论考试及签字状态，避免 N+1 查询。"""
+    if not records:
+        return
+    record_names = sorted({str(r.get('name') or '').strip() for r in records if str(r.get('name') or '').strip()})
+    exams_by_name = defaultdict(list)
+    if record_names:
+        name_placeholders = ','.join('?' for _ in record_names)
+        cursor.execute(
+            f"""
+            SELECT id, name, company, id_last6, exam_type, score, signature_path, signed_at, created_at
+            FROM exam_records
+            WHERE name IN ({name_placeholders})
+            ORDER BY created_at DESC, id DESC
+            """,
+            record_names,
+        )
+        for ex in cursor.fetchall():
+            exams_by_name[str(ex['name'] or '').strip()].append(ex)
+
+    for rec in records:
+        id_card_val = str(rec.get('id_card') or '').strip()
+        id_last6 = id_card_val[-6:] if len(id_card_val) >= 6 else ''
+        rec_name = str(rec.get('name') or '').strip()
+        rec_company = str(rec.get('company') or '').strip()
+        matched_exams = []
+        for ex in exams_by_name.get(rec_name, []):
+            ex_last6 = str(ex['id_last6'] or '').strip()
+            if (ex_last6 and ex_last6 == id_last6) or (not ex_last6 and str(ex['company'] or '').strip() == rec_company):
+                matched_exams.append(ex)
+
+        qualified_exams = [ex for ex in matched_exams if _is_qualified_exam_row(ex)]
+        signed_passed = [
+            ex for ex in matched_exams
+            if int(ex['score'] or 0) >= EXAM_PASSING_SCORE and bool(_managed_upload_path(ex['signature_path']))
+        ]
+        passed_only = [ex for ex in matched_exams if int(ex['score'] or 0) >= EXAM_PASSING_SCORE]
+        selected_exam = (
+            signed_passed[0]
+            if signed_passed
+            else (qualified_exams[0] if qualified_exams else (passed_only[0] if passed_only else (matched_exams[0] if matched_exams else None)))
+        )
+
+        rec['is_exam_passed'] = 1 if passed_only else 0
+        rec['is_exam_signed'] = 1 if signed_passed else 0
+        rec['is_exam_qualified'] = 1 if qualified_exams else 0
+        rec['latest_exam_id'] = int(selected_exam['id']) if selected_exam else None
+        rec['latest_exam_score'] = int(selected_exam['score']) if selected_exam and selected_exam['score'] is not None else None
+        rec['latest_exam_type'] = (selected_exam['exam_type'] or '') if selected_exam else ''
+        rec['latest_exam_signed_at'] = ((signed_passed[0]['signed_at'] if signed_passed else (selected_exam['signed_at'] if selected_exam else '')) or '')
 
 
 def _parse_site_photo_paths(value):
@@ -928,7 +1069,7 @@ def get_passing_exam_record(cursor, name: str, id_last6: str, exam_type: str):
                   )
               )
           )
-        ORDER BY e.created_at DESC, e.id DESC
+        ORDER BY CASE WHEN NULLIF(TRIM(e.signature_path), '') IS NOT NULL THEN 0 ELSE 1 END, e.created_at DESC, e.id DESC
         LIMIT 1
     ''', (name, exam_type, EXAM_PASSING_SCORE, today, id_last6, id_last6))
     return cursor.fetchone()
@@ -1077,11 +1218,26 @@ def init_db():
         answered_count INTEGER NOT NULL,
         correct_count INTEGER NOT NULL,
         duration TEXT NOT NULL,
+        started_at DATETIME DEFAULT NULL,
+        signature_path TEXT DEFAULT NULL,
+        signed_at DATETIME DEFAULT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
     ''')
     try:
         cursor.execute("ALTER TABLE exam_records ADD COLUMN id_last6 TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        cursor.execute("ALTER TABLE exam_records ADD COLUMN started_at DATETIME DEFAULT NULL")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        cursor.execute("ALTER TABLE exam_records ADD COLUMN signature_path TEXT DEFAULT NULL")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        cursor.execute("ALTER TABLE exam_records ADD COLUMN signed_at DATETIME DEFAULT NULL")
     except sqlite3.OperationalError:
         pass
     
@@ -1298,7 +1454,7 @@ async def log_requests(request, call_next):
 @app.middleware("http")
 async def protect_uploads(request, call_next):
     path = request.url.path
-    protected_prefixes = ("/uploads/idcards/", "/uploads/cards/", "/uploads/temp_ids/")
+    protected_prefixes = ("/uploads/idcards/", "/uploads/cards/", "/uploads/temp_ids/", "/uploads/signatures/")
     if any(path.startswith(p) for p in protected_prefixes):
         token = request.query_params.get("token") or request.headers.get("authorization")
         if not token or not verify_token(token):
@@ -2249,6 +2405,7 @@ def get_user_records(name: str = None, record_status: str = None, current_user =
     '''
     cursor.execute(query, [current_user['id'], *params])
     records = [dict(row) for row in cursor.fetchall()]
+    _enrich_records_exam_metadata(cursor, records)
     conn.close()
     return {"code": 200, "data": records}
 
@@ -2982,48 +3139,50 @@ def _region_match_conditions(column, region_list):
     return "(" + " OR ".join(conds) + ")", list(region_list)
 
 # 查看所有已录入的信息（仅管理员，支持日期、单位、关键字、区域权限、岗位与班组筛选）
-@app.get("/api/admin/records")
-def get_all_records(start_date: str = None, end_date: str = None, company: str = None, name: str = None, record_status: str = None, regions: str = None, job: str = None, team: str = None, page: int = 1, limit: int = 20, admin = Depends(get_admin_user)):
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
-    
+def _build_admin_record_filter_clauses(
+    start_date: str = None,
+    end_date: str = None,
+    company: str = None,
+    name: str = None,
+    record_status: str = None,
+    regions: str = None,
+    job: str = None,
+    team: str = None,
+):
     conditions = []
     params = []
-    
-    # 区域权限筛选：regions 为逗号分隔多选（沿用 peixun 的匹配规则）
+
     region_list = _parse_region_list(regions or '')
     if region_list:
         region_sql, region_params = _region_match_conditions('r.region_auth', region_list)
         if region_sql:
             conditions.append(region_sql)
             params.extend(region_params)
-            
+
     if job and job.strip():
         conditions.append("TRIM(r.job) = ?")
         params.append(job.strip())
-        
+
     if team and team.strip():
         conditions.append("TRIM(r.team) = ?")
         params.append(team.strip())
-    
+
     if company and company.strip():
         conditions.append("r.company = ?")
         params.append(company.strip())
-        
+
     if name and name.strip():
-        # 管理端移动搜索框：姓名、单位、身份证和手机号均可检索。
         keyword = f"%{name.strip()}%"
         conditions.append("(r.name LIKE ? OR r.company LIKE ? OR r.id_card LIKE ? OR r.phone LIKE ?)")
         params.extend([keyword, keyword, keyword, keyword])
-    
+
     start = start_date.strip() if start_date and start_date.strip() else None
     end = end_date.strip() if end_date and end_date.strip() else None
-    
+
     if start:
         conditions.append("substr(r.created_at, 1, 10) >= ?")
         params.append(start)
-        
+
     if end:
         conditions.append("substr(r.created_at, 1, 10) <= ?")
         params.append(end)
@@ -3057,6 +3216,26 @@ def get_all_records(start_date: str = None, end_date: str = None, company: str =
               LIMIT 1
             ) = 'unqualified'
         ''')
+
+    return conditions, params
+
+
+@app.get("/api/admin/records")
+def get_all_records(start_date: str = None, end_date: str = None, company: str = None, name: str = None, record_status: str = None, regions: str = None, job: str = None, team: str = None, page: int = 1, limit: int = 20, admin = Depends(get_admin_user)):
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    conditions, params = _build_admin_record_filter_clauses(
+        start_date=start_date,
+        end_date=end_date,
+        company=company,
+        name=name,
+        record_status=record_status,
+        regions=regions,
+        job=job,
+        team=team,
+    )
         
     where_clause = ""
     if conditions:
@@ -3112,6 +3291,7 @@ def get_all_records(start_date: str = None, end_date: str = None, company: str =
         cursor.execute(query, params)
         
     records = [dict(row) for row in cursor.fetchall()]
+    _enrich_records_exam_metadata(cursor, records)
     conn.close()
     return {
         "code": 200, 
@@ -3120,6 +3300,112 @@ def get_all_records(start_date: str = None, end_date: str = None, company: str =
         "page": page,
         "limit": limit
     }
+
+
+@app.get("/api/admin/records/{record_id}/archive")
+def get_employee_archive_json(
+    record_id: int,
+    exam_record_id: Optional[int] = None,
+    admin = Depends(get_admin_user),
+):
+    """获取单人焊工考核电子档案 JSON。"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        archive = build_employee_archive_data(
+            cursor, record_id, exam_record_id=exam_record_id, upload_dir=UPLOAD_DIR
+        )
+    if not archive:
+        raise HTTPException(status_code=404, detail="该人员记录不存在")
+    return {"code": 200, "data": archive_to_public_dict(archive)}
+
+
+@app.get("/api/admin/records/{record_id}/archive/pdf")
+def download_employee_archive_pdf(
+    record_id: int,
+    exam_record_id: Optional[int] = None,
+    token: Optional[str] = None,
+    authorization: str = Header(None),
+):
+    """导出单人焊工考核电子档案 A4 PDF。"""
+    _resolve_user_from_token_or_header(token, authorization, require_admin=True)
+    with get_db() as conn:
+        cursor = conn.cursor()
+        archive = build_employee_archive_data(
+            cursor, record_id, exam_record_id=exam_record_id, upload_dir=UPLOAD_DIR
+        )
+    if not archive:
+        raise HTTPException(status_code=404, detail="该人员记录不存在")
+    pdf_bytes = render_employee_archive_pdf(archive)
+    emp_name = safe_filename_part(archive.get("basic", {}).get("name") or f"员工{record_id}")
+    filename = f"{emp_name}_焊工考核档案.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename*=utf-8''{urllib.parse.quote(filename)}"},
+    )
+
+
+@app.get("/api/admin/export/archives")
+def export_employee_archives_zip(
+    ids: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    company: Optional[str] = None,
+    name: Optional[str] = None,
+    record_status: Optional[str] = None,
+    regions: Optional[str] = None,
+    job: Optional[str] = None,
+    team: Optional[str] = None,
+    token: Optional[str] = None,
+    authorization: str = Header(None),
+):
+    """批量导出工人考核档案 PDF 压缩包（支持勾选 ids 或当前筛选条件）。"""
+    _resolve_user_from_token_or_header(token, authorization, require_admin=True)
+    with get_db() as conn:
+        cursor = conn.cursor()
+        conditions, params = _build_admin_record_filter_clauses(
+            start_date=start_date,
+            end_date=end_date,
+            company=company,
+            name=name,
+            record_status=record_status,
+            regions=regions,
+            job=job,
+            team=team,
+        )
+        if ids and ids.strip():
+            id_list = parse_id_list(ids)
+            placeholders = ','.join('?' for _ in id_list)
+            conditions.append(f"r.id IN ({placeholders})")
+            params.extend(id_list)
+
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        cursor.execute(
+            f"SELECT r.id FROM records r {where_clause} ORDER BY r.is_gate_downloaded ASC, r.created_at DESC",
+            params,
+        )
+        target_ids = [int(row['id']) for row in cursor.fetchall()]
+        if not target_ids:
+            raise HTTPException(status_code=404, detail="没有可导出的工人档案")
+
+        zip_buffer = io.BytesIO()
+        used_names = {}
+        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for rec_id in target_ids:
+                archive = build_employee_archive_data(cursor, rec_id, upload_dir=UPLOAD_DIR)
+                if not archive:
+                    continue
+                pdf_bytes = render_employee_archive_pdf(archive)
+                emp_name = safe_filename_part(archive.get("basic", {}).get("name") or f"员工{rec_id}")
+                id_card_val = str(archive.get("basic", {}).get("id_card") or "")
+                tail = id_card_val[-6:] if len(id_card_val) >= 6 else str(rec_id)
+                base_name = f"{emp_name}_{tail}_焊工考核档案"
+                count = used_names.get(base_name, 0)
+                used_names[base_name] = count + 1
+                pdf_name = f"{base_name}.pdf" if count == 0 else f"{base_name}_{count + 1}.pdf"
+                zf.writestr(pdf_name, pdf_bytes)
+
+    return _zip_download_response(zip_buffer.getvalue(), "工人考核档案汇总.zip")
 
 # 门禁导出 - 仅 CSV 导入表 (并更新已下载状态)
 @app.get("/api/admin/export/gate/csv")
@@ -3262,14 +3548,25 @@ def export_excel(ids: str = None, start_date: str = None, end_date: str = None, 
         ws.delete_rows(2, ws.max_row)
         
     for r in records:
-        # 查询最近一次答题记录
+        # 查询最近一次答题记录：优先按姓名+身份证后六位匹配，兼容旧记录回退姓名+单位
         r_company = r['company'] if r['company'] else ""
-        cursor.execute('''
-            SELECT created_at, score FROM exam_records 
-            WHERE name = ? AND company = ? 
-            ORDER BY created_at DESC LIMIT 1
-        ''', (r['name'], r_company))
-        exam_row = cursor.fetchone()
+        r_id_card = str(r['id_card'] or '').strip()
+        r_last6 = r_id_card[-6:] if len(r_id_card) >= 6 else ""
+        exam_row = None
+        if r_last6:
+            cursor.execute('''
+                SELECT created_at, score FROM exam_records
+                WHERE name = ? AND TRIM(COALESCE(id_last6, '')) = ?
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            ''', (r['name'], r_last6))
+            exam_row = cursor.fetchone()
+        if not exam_row:
+            cursor.execute('''
+                SELECT created_at, score FROM exam_records
+                WHERE name = ? AND company = ?
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            ''', (r['name'], r_company))
+            exam_row = cursor.fetchone()
         
         train_date = ""
         exam_score = ""
@@ -3632,10 +3929,31 @@ def check_exam_eligibility(data: dict):
 
         passed = get_passing_exam_record(cursor, name, id_last6, exam_type)
         if passed:
+            if not _is_qualified_exam_row(passed):
+                sign_token = generate_exam_sign_token(passed['id'], name, id_last6)
+                return {
+                    "code": 200,
+                    "allowed": False,
+                    "need_sign": True,
+                    "detail": f"您今天已在{exam_type}考试中取得{passed['score']}分（已合格），请完成手写签字确认",
+                    "data": {
+                        "exam_record_id": passed['id'],
+                        "sign_token": sign_token,
+                        "name": passed['name'],
+                        "company": passed['company'],
+                        "exam_type": passed['exam_type'],
+                        "score": passed['score'],
+                        "answered_count": passed['answered_count'],
+                        "correct_count": passed['correct_count'],
+                        "duration": passed['duration'],
+                        "created_at": passed['created_at'],
+                    },
+                }
             return {
                 "code": 200,
                 "allowed": False,
-                "detail": f"您今天已在{exam_type}考试中取得{passed['score']}分，已合格，无需重复答题"
+                "need_sign": False,
+                "detail": f"您今天已在{exam_type}考试中取得{passed['score']}分并完成签字，无需重复答题"
             }
         return {"code": 200, "allowed": True}
     finally:
@@ -3927,21 +4245,75 @@ def get_questions(file: str):
         raise HTTPException(status_code=500, detail="读取试题失败")
 
 # 保存答题记录（防作弊后端判分）
+def _process_signature_data_url(signature_data: str) -> Image.Image:
+    """校验手写签名 Data URL 非空、含有效笔迹并裁切为透明背景 PNG 图像。"""
+    sig_str = (signature_data or '').strip()
+    if not sig_str:
+        raise HTTPException(status_code=400, detail="请签字后提交")
+    if ',' not in sig_str or not sig_str.lower().startswith('data:image/'):
+        raise HTTPException(status_code=400, detail="签名图片格式不正确")
+    header, b64_payload = sig_str.split(',', 1)
+    if 'base64' not in header.lower():
+        raise HTTPException(status_code=400, detail="签名编码格式不正确")
+    try:
+        raw_bytes = base64.b64decode(b64_payload, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="签名图片解码失败")
+    if len(raw_bytes) == 0 or len(raw_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="签名图片体积异常或超过 2MB 限制")
+
+    try:
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        arr = np.array(img)
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法识别签名图片内容")
+
+    # 同时兼容白底黑字与透明底黑字画布：有效笔迹要求 alpha > 20 且非纯白
+    alpha = arr[:, :, 3]
+    min_rgb = np.min(arr[:, :, :3], axis=2)
+    ink_mask = (alpha > 20) & (min_rgb < 240)
+    ink_pixels = int(np.count_nonzero(ink_mask))
+    if ink_pixels < 40:
+        raise HTTPException(status_code=400, detail="请签字后提交")
+
+    # 清除白底为透明背景，裁切至笔迹范围并保留适度边距
+    arr[~ink_mask, 3] = 0
+    ys, xs = np.where(ink_mask)
+    h, w = arr.shape[:2]
+    pad = 12
+    x0 = max(0, int(xs.min()) - pad)
+    y0 = max(0, int(ys.min()) - pad)
+    x1 = min(w, int(xs.max()) + pad + 1)
+    y1 = min(h, int(ys.max()) + pad + 1)
+    clean_img = Image.fromarray(arr[y0:y1, x0:x1], mode="RGBA")
+    if clean_img.width > 800:
+        new_height = max(1, round(clean_img.height * (800 / clean_img.width)))
+        clean_img = clean_img.resize((800, new_height), Image.Resampling.LANCZOS)
+    return clean_img
+
+
+# 保存答题记录（防作弊后端判分 + 交卷前强制手写签字）
 @app.post("/api/save_exam_record")
 def save_exam_record(data: dict):
     if not is_exam_open():
         raise HTTPException(status_code=403, detail="当前非考试开放时间，禁止提交答卷")
     conn = None
+    sig_path = None
     try:
         name = (data.get('name') or '').strip()
         company = (data.get('company') or '').strip()
         id_last6 = (data.get('id_last6') or '').strip()
         exam_type = data.get('exam_type')
         duration = data.get('duration')
+        started_at = (data.get('started_at') or '').strip()[:32] or None
         user_answers = data.get('answers', [])  # 格式: [{"question": "xxx", "user_answer": "对/错"}]
+        signature_data = (data.get('signature_data') or '').strip()
 
         if not name or not exam_type or len(id_last6) != 6:
             raise HTTPException(status_code=400, detail="缺少必要信息")
+
+        # 强制校验本人手写签字，未签字或空白签字直接拦截，绝不写入成绩
+        clean_sig_img = _process_signature_data_url(signature_data)
 
         # 1. 在后端重新加载正确答案，确保防作弊安全性（使用缓存优化）
         shiti_answers = get_exam_questions_answers(exam_type)
@@ -4015,14 +4387,12 @@ def save_exam_record(data: dict):
             except Exception:
                 pass  # 时间解析失败则放行，不阻塞正常流程
 
-        # 保留全部历史记录（不覆盖），重考会产生多条；查询与导出时取最新一条即可
-        # （export_excel 已 ORDER BY created_at DESC LIMIT 1）。
-
-        # 插入答题记录
+        # 插入答题记录并原子落盘本人手写签字
+        created_at_str = beijing_now().strftime("%Y-%m-%d %H:%M:%S")
         cursor.execute('''
-            INSERT INTO exam_records (name, company, id_last6, exam_type, score, answered_count, correct_count, duration, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (name, company, id_last6, exam_type, score, answered_count, correct_count, duration, beijing_now().strftime("%Y-%m-%d %H:%M:%S")))
+            INSERT INTO exam_records (name, company, id_last6, exam_type, score, answered_count, correct_count, duration, started_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (name, company, id_last6, exam_type, score, answered_count, correct_count, duration, started_at, created_at_str))
 
         record_id = cursor.lastrowid
 
@@ -4033,20 +4403,46 @@ def save_exam_record(data: dict):
                 VALUES (?, ?, ?, ?, ?)
             ''', (record_id, d["question"], d["user_answer"], d["correct_answer"], d["is_correct"]))
 
+        os.makedirs(SIGNATURES_DIR, exist_ok=True)
+        filename = f"sign_{record_id}_{uuid.uuid4().hex[:12]}.png"
+        sig_path = os.path.join(SIGNATURES_DIR, filename).replace('\\', '/')
+        clean_sig_img.save(sig_path, format="PNG")
+        cursor.execute(
+            "UPDATE exam_records SET signature_path = ?, signed_at = ? WHERE id = ?",
+            (sig_path, created_at_str, record_id),
+        )
+
         conn.commit()
         conn.close()
+        conn = None
+
+        is_passed = score >= EXAM_PASSING_SCORE
 
         return {
             "code": 200,
-            "message": "答题记录保存成功",
+            "message": "答题记录与手写签字保存成功",
             "data": {
+                "exam_record_id": record_id,
+                "name": name,
+                "company": company,
+                "exam_type": exam_type,
+                "duration": duration,
                 "score": score,
                 "correct_count": correct_count,
                 "answered_count": answered_count,
-                "total_count": total_questions
+                "total_count": total_questions,
+                "passed": is_passed,
+                "need_sign": False,
+                "signed": True,
+                "signed_at": created_at_str,
+                "signature_url": f"/{sig_path}",
+                "sign_token": "",
+                "created_at": created_at_str,
             }
         }
     except HTTPException:
+        if sig_path:
+            _remove_managed_upload(sig_path)
         if conn:
             try:
                 conn.rollback()
@@ -4056,6 +4452,8 @@ def save_exam_record(data: dict):
         raise  # L2: 保留 400/403/429 等具体错误，不被通用异常吞掉
     except Exception as e:
         print(f"保存答题记录失败: {e}")
+        if sig_path:
+            _remove_managed_upload(sig_path)
         if conn:  # L7: 异常时回滚，避免产生有主记录无详情的脏数据
             try:
                 conn.rollback()
@@ -4063,6 +4461,69 @@ def save_exam_record(data: dict):
             except Exception:
                 pass
         raise HTTPException(status_code=500, detail="保存答题记录与后端判分失败")
+
+
+@app.post("/api/exam/sign")
+def sign_exam_record(data: dict):
+    """历史已合格未签字记录补签接口：校验笔迹非空并落盘透明 PNG。"""
+    try:
+        exam_record_id = int(data.get('exam_record_id') or 0)
+    except (TypeError, ValueError):
+        exam_record_id = 0
+    sign_token = (data.get('sign_token') or '').strip()
+    signature_data = (data.get('signature_data') or '').strip()
+
+    if exam_record_id <= 0 or not sign_token or not signature_data:
+        raise HTTPException(status_code=400, detail="缺少签字参数")
+
+    token_info = verify_exam_sign_token(sign_token, exam_record_id)
+    if not token_info:
+        raise HTTPException(status_code=403, detail="签字凭证无效或已过期，请重新验证后补签")
+
+    clean_img = _process_signature_data_url(signature_data)
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM exam_records WHERE id = ?", (exam_record_id,))
+        exam_row = cursor.fetchone()
+        if not exam_row:
+            raise HTTPException(status_code=404, detail="未找到对应的考试记录")
+        if int(exam_row['score'] or 0) < EXAM_PASSING_SCORE:
+            raise HTTPException(status_code=400, detail="该次考试尚未达到合格分数线，无需签字")
+        if str(exam_row['name'] or '').strip() != token_info['name'] or (
+            str(exam_row['id_last6'] or '').strip() and str(exam_row['id_last6'] or '').strip() != token_info['id_last6']
+        ):
+            raise HTTPException(status_code=403, detail="考生身份与签字凭证不一致")
+
+        os.makedirs(SIGNATURES_DIR, exist_ok=True)
+        filename = f"sign_{exam_record_id}_{uuid.uuid4().hex[:12]}.png"
+        sig_path = os.path.join(SIGNATURES_DIR, filename).replace('\\', '/')
+        clean_img.save(sig_path, format="PNG")
+        signed_at = beijing_now().strftime("%Y-%m-%d %H:%M:%S")
+        old_sig = exam_row['signature_path']
+
+        cursor.execute(
+            "UPDATE exam_records SET signature_path = ?, signed_at = ? WHERE id = ?",
+            (sig_path, signed_at, exam_record_id),
+        )
+        conn.commit()
+        if old_sig and old_sig != sig_path:
+            _remove_managed_upload(old_sig)
+
+        return {
+            "code": 200,
+            "message": "手写签字确认成功",
+            "data": {
+                "exam_record_id": exam_record_id,
+                "signed": True,
+                "signed_at": signed_at,
+                "signature_url": f"/{sig_path}",
+            },
+        }
+    finally:
+        conn.close()
 
 # 获取答题记录列表（管理员权限）
 @app.get("/api/admin/exam_records")
@@ -4096,18 +4557,30 @@ def get_exam_records(company: str = '', exam_type: str = '', name: str = '',
         
         grouped = {}
         for r in records:
+            is_passed = 1 if int(r['score'] or 0) >= EXAM_PASSING_SCORE else 0
+            sig_path = (r['signature_path'] or '').strip() if 'signature_path' in r.keys() else ''
+            has_sig = bool(_managed_upload_path(sig_path))
+            is_signed = 1 if has_sig else 0
+            signed_at = (r['signed_at'] or '') if 'signed_at' in r.keys() else ''
+            signature_url = f"/{sig_path.replace(os.sep, '/')}" if has_sig else ''
+            id_last6_val = (r['id_last6'] or '') if 'id_last6' in r.keys() else ''
             key = (r['name'], r['company'], r['exam_type'])
             if key not in grouped:
                 grouped[key] = {
                     "id": r['id'],
                     "name": r['name'],
                     "company": r['company'],
+                    "id_last6": id_last6_val,
                     "exam_type": r['exam_type'],
                     "score": r['score'],
                     "answered_count": r['answered_count'],
                     "correct_count": r['correct_count'],
                     "duration": r['duration'],
                     "created_at": r['created_at'],
+                    "is_passed": is_passed,
+                    "is_signed": is_signed,
+                    "signed_at": signed_at,
+                    "signature_url": signature_url,
                     "history": []
                 }
             grouped[key]["history"].append({
@@ -4116,7 +4589,11 @@ def get_exam_records(company: str = '', exam_type: str = '', name: str = '',
                 "answered_count": r['answered_count'],
                 "correct_count": r['correct_count'],
                 "duration": r['duration'],
-                "created_at": r['created_at']
+                "created_at": r['created_at'],
+                "is_passed": is_passed,
+                "is_signed": is_signed,
+                "signed_at": signed_at,
+                "signature_url": signature_url,
             })
             
         grouped_list = list(grouped.values())
@@ -4169,6 +4646,28 @@ def get_exam_record_detail(record_id: int, current_user = Depends(get_admin_user
                 "correct_answer": d['correct_answer'],
                 "is_correct": d['is_correct']
             })
+
+        ex_last6 = (record['id_last6'] or '').strip() if 'id_last6' in record.keys() else ''
+        matched_record_id = None
+        if ex_last6:
+            cursor.execute(
+                "SELECT id FROM records WHERE name = ? AND SUBSTR(id_card, -6) = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                (record['name'], ex_last6),
+            )
+            matched_row = cursor.fetchone()
+            if matched_row:
+                matched_record_id = int(matched_row['id'])
+        if matched_record_id is None:
+            cursor.execute(
+                "SELECT id FROM records WHERE name = ? AND company = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                (record['name'], record['company']),
+            )
+            matched_row = cursor.fetchone()
+            if matched_row:
+                matched_record_id = int(matched_row['id'])
+
+        sig_path = (record['signature_path'] or '').strip() if 'signature_path' in record.keys() else ''
+        has_sig = bool(_managed_upload_path(sig_path))
         
         conn.close()
         
@@ -4176,12 +4675,19 @@ def get_exam_record_detail(record_id: int, current_user = Depends(get_admin_user
             "id": record['id'],
             "name": record['name'],
             "company": record['company'],
+            "id_last6": ex_last6,
             "exam_type": record['exam_type'],
             "score": record['score'],
             "answered_count": record['answered_count'],
             "correct_count": record['correct_count'],
             "duration": record['duration'],
+            "started_at": (record['started_at'] or '') if 'started_at' in record.keys() else '',
             "created_at": record['created_at'],
+            "is_passed": 1 if int(record['score'] or 0) >= EXAM_PASSING_SCORE else 0,
+            "is_signed": 1 if has_sig else 0,
+            "signed_at": (record['signed_at'] or '') if 'signed_at' in record.keys() else '',
+            "signature_url": f"/{sig_path.replace(os.sep, '/')}" if has_sig else '',
+            "matched_record_id": matched_record_id,
             "details": detail_list
         }}
     except HTTPException:
@@ -4194,7 +4700,7 @@ def get_exam_record_detail(record_id: int, current_user = Depends(get_admin_user
 @app.get("/api/admin/exam_records/{record_id}/download")
 def download_exam_record(record_id: int, admin = Depends(get_admin_user)):
     from docx import Document
-    from docx.shared import Pt, RGBColor
+    from docx.shared import Pt, RGBColor, Inches
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     import io
     import urllib.parse
@@ -4226,7 +4732,7 @@ def download_exam_record(record_id: int, admin = Depends(get_admin_user)):
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     
     # 基本信息表格
-    table = doc.add_table(rows=3, cols=4)
+    table = doc.add_table(rows=4, cols=4)
     table.style = 'Table Grid'
     
     # 表格内容填充
@@ -4240,11 +4746,26 @@ def download_exam_record(record_id: int, admin = Depends(get_admin_user)):
     set_cell_text(0, 2, "工作单位", record['company'] or "暂无单位")
     set_cell_text(1, 0, "考试科目", record['exam_type'])
     
-    is_pass = record['score'] >= 90
+    is_pass = int(record['score'] or 0) >= EXAM_PASSING_SCORE
     set_cell_text(1, 2, "得分", f"{record['score']}分 ({'通过' if is_pass else '未通过'})")
     
     set_cell_text(2, 0, "答题用时", record['duration'])
     set_cell_text(2, 2, "提交时间", record['created_at'])
+
+    sig_fs = _managed_upload_path(record['signature_path'] if 'signature_path' in record.keys() else None)
+    signed_at_val = (record['signed_at'] or '') if 'signed_at' in record.keys() else ''
+    sign_label = "已手写签字确认" if sig_fs else ("待手写签字" if is_pass else "未达到签字线")
+    set_cell_text(3, 0, "签字状态", sign_label)
+    set_cell_text(3, 2, "签字时间", signed_at_val or "—")
+
+    if sig_fs:
+        sig_p = doc.add_paragraph()
+        sig_run = sig_p.add_run("考生手写签字确认：")
+        sig_run.bold = True
+        try:
+            doc.add_picture(sig_fs, width=Inches(2.2))
+        except Exception:
+            pass
     
     doc.add_paragraph() # 空行
     
@@ -4873,7 +5394,10 @@ def get_exam():
         """, status_code=403)
         
     with open("static/exam.html", "r", encoding="utf-8") as f:
-        return f.read()
+        return HTMLResponse(
+            content=f.read(),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
 
 # 诊断服务器环境的调试接口（S3: 收敛为仅管理员可访问，避免公网泄露服务器/数据库信息）
 @app.get("/api/debug/check_env")

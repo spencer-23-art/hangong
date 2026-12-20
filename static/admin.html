@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>培训信息录入系统 - 管理后台</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=1.0.6">
+  <link rel="stylesheet" href="/static/css/style.css?v=1.0.9">
   <link rel="stylesheet" href="/static/css/mobile-app.css?v=1.1.0">
-  <link rel="stylesheet" href="/static/admin-mobile-live.css?v=1.0.11">
+  <link rel="stylesheet" href="/static/admin-mobile-live.css?v=1.0.12">
   <style>
     #img-modal { z-index: 3000; }
     /* 消息小铃铛与响应式消息审批 UI 样式 */
@@ -650,10 +650,182 @@
       .admin-history-info-address .admin-history-info-value { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     }
 
-    /* 管理端已停用门禁恢复与考试模块，仅保留人员记录、注册用户和系统设置。 */
-    #nav-restore, #nav-exam, #admin-content-restore, #admin-content-exam, #btn-export-restore,
-    .app-tab[data-tab="restore"], .app-tab[data-tab="exam"],
-    #mobile-admin-live [data-tab="restore"], #mobile-admin-live [data-tab="exam"] { display: none !important; }
+    /* 管理端仅停用门禁恢复模块，理论考试与工人档案已启用。 */
+    #nav-restore, #admin-content-restore, #btn-export-restore,
+    .app-tab[data-tab="restore"],
+    #mobile-admin-live [data-tab="restore"] { display: none !important; }
+
+    /* 工人考核电子档案弹窗（原生 top-layer <dialog>） */
+    dialog.archive-dialog {
+      width: min(860px, calc(100vw - 20px));
+      max-height: 90dvh;
+      margin: auto;
+      padding: 0;
+      border: 1px solid var(--glass-border);
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.98);
+      color: var(--text-main);
+      box-shadow: 0 24px 60px rgba(2, 6, 23, 0.65);
+      overflow: hidden;
+      overscroll-behavior: contain;
+      opacity: 0;
+      transform: translateY(10px) scale(0.985);
+      transition:
+        opacity 220ms ease,
+        transform 220ms ease,
+        display 220ms allow-discrete,
+        overlay 220ms allow-discrete;
+      transition-behavior: allow-discrete;
+    }
+    dialog.archive-dialog[open] {
+      display: flex;
+      flex-direction: column;
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    @starting-style {
+      dialog.archive-dialog[open] {
+        opacity: 0;
+        transform: translateY(10px) scale(0.985);
+      }
+    }
+    dialog.archive-dialog::backdrop {
+      background: rgba(2, 6, 23, 0.74);
+      backdrop-filter: blur(4px);
+      overscroll-behavior: contain;
+      overflow: hidden;
+      opacity: 0;
+      transition:
+        opacity 220ms ease,
+        display 220ms allow-discrete,
+        overlay 220ms allow-discrete;
+      transition-behavior: allow-discrete;
+    }
+    dialog.archive-dialog[open]::backdrop { opacity: 1; }
+    @starting-style { dialog.archive-dialog[open]::backdrop { opacity: 0; } }
+    dialog.archive-image-dialog {
+      width: min(760px, calc(100vw - 24px));
+      max-height: 90dvh;
+      margin: auto;
+      padding: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.96);
+      color: #f8fafc;
+      overscroll-behavior: contain;
+      overflow: auto;
+    }
+    dialog.archive-image-dialog::backdrop {
+      background: rgba(2, 6, 23, 0.84);
+      overscroll-behavior: contain;
+      overflow: hidden;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      dialog.archive-dialog, dialog.archive-dialog::backdrop { transition-duration: 0.01ms !important; }
+    }
+    .archive-dialog-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      background: rgba(30, 41, 59, 0.95);
+      border-bottom: 1px solid var(--glass-border);
+      color: var(--text-main);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+    .archive-dialog-bar h3 {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--text-main);
+      background: none;
+      -webkit-text-fill-color: currentColor;
+    }
+    .archive-dialog-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .archive-dialog-body { padding: 14px 16px; overflow-y: auto; flex: 1; }
+    .archive-sheet { display: flex; flex-direction: column; gap: 14px; color: var(--text-main); }
+    .archive-sheet-header {
+      border-bottom: 1px solid var(--glass-border);
+      padding-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .archive-sheet-title { font-size: 1.05rem; font-weight: 700; color: #f8fafc; margin: 0; }
+    .archive-meta-pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 0.8rem; color: var(--text-muted); }
+    .archive-status-tag { padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: 0.76rem; }
+    .archive-status-tag.done { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .archive-status-tag.wait { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .archive-status-tag.none { background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .archive-sec-title {
+      background: rgba(99, 102, 241, 0.12);
+      color: #e2e8f0;
+      border-left: 3px solid #6366f1;
+      border-radius: 0 6px 6px 0;
+      padding: 6px 10px;
+      font-weight: 600;
+      font-size: 0.88rem;
+      margin: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .archive-kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .archive-kv-item {
+      padding: 8px 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      min-width: 0;
+    }
+    .archive-kv-item.wide { grid-column: 1 / -1; }
+    .archive-kv-label { display: block; font-size: 0.72rem; color: var(--text-muted); margin-bottom: 3px; }
+    .archive-kv-val { display: block; font-size: 0.86rem; color: var(--text-main); font-weight: 500; word-break: break-word; line-height: 1.4; }
+    .archive-photo-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .archive-photo-card {
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 6px;
+      text-align: center;
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .archive-photo-card img { width: 100%; height: 92px; object-fit: contain; cursor: pointer; display: block; border-radius: 4px; background: rgba(0, 0, 0, 0.2); }
+    .archive-photo-card .archive-photo-empty { height: 92px; display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: 0.74rem; }
+    .archive-photo-card span { display: block; margin-top: 4px; font-size: 0.72rem; color: var(--text-muted); }
+    .archive-sig-box {
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.04);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .archive-sig-frame { background: #ffffff; border-radius: 8px; padding: 6px 10px; display: inline-flex; align-items: center; justify-content: center; }
+    .archive-sig-img { max-height: 68px; max-width: 220px; display: block; cursor: pointer; }
+    .archive-answer-list { display: flex; flex-direction: column; gap: 8px; }
+    .archive-answer-card { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 10px 12px; }
+    .archive-answer-top { display: flex; align-items: flex-start; gap: 8px; }
+    .archive-q-badge { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; color: #fff; flex-shrink: 0; margin-top: 1px; }
+    .archive-q-badge.ok { background: #10b981; }
+    .archive-q-badge.err { background: #ef4444; }
+    .archive-q-text { font-size: 0.85rem; color: var(--text-main); line-height: 1.45; margin: 0; word-break: break-word; }
+    .archive-answer-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px; padding-left: 30px; font-size: 0.78rem; color: var(--text-muted); }
+    .archive-conclusion { padding: 10px 12px; border-radius: 8px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #6ee7b7; font-weight: 600; font-size: 0.86rem; line-height: 1.4; }
+    .archive-conclusion.warn { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; }
+    .exam-quick-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(99, 102, 241, 0.1); border: 1px solid rgba(99, 102, 241, 0.28); }
+    .exam-quick-bar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    @media (max-width: 720px) {
+      .archive-photo-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .archive-dialog-body { padding: 12px; }
+    }
 
     /* 管理端详情与客户端录入字段保持一致。 */
     #detail-record-form .form-grid > .form-group:has(#detail-nation),
@@ -794,6 +966,9 @@
           <svg style="width:16px;height:16px;margin-right:6px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
           下载信息卡
         </button>
+        <button class="btn btn-secondary" id="btn-export-archives" onclick="exportData('archives')" style="margin-left: 8px;">
+          下载工人档案 (PDF)
+        </button>
         <button class="btn btn-success" id="btn-export-restore" onclick="exportRestoreData()" style="margin-left: 8px; display: none; background: #818cf8; border-color: #818cf8;">
           <svg style="width:16px;height:16px;margin-right:6px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><polyline points="9 11 12 14 22 4"></polyline><polyline points="21 12 21 21 3 21 3 3 12 3"></polyline></svg>
           下载门禁恢复 (CSV+照片)
@@ -806,7 +981,7 @@
       <div class="admin-nav-item active" id="nav-records" onclick="switchAdminTab('records')">已录入培训数据</div>
       <div class="admin-nav-item" id="nav-pending" onclick="switchAdminTab('pending')">注册用户管理</div>
       <div class="admin-nav-item" id="nav-restore" onclick="switchAdminTab('restore')">门禁恢复管理</div>
-      <div class="admin-nav-item" id="nav-exam" onclick="switchAdminTab('exam')">在线答题</div>
+      <div class="admin-nav-item" id="nav-exam" onclick="switchAdminTab('exam')">理论考试</div>
       <div class="admin-nav-item" id="nav-config" onclick="switchAdminTab('config')">系统配置</div>
     </div>
 
@@ -833,6 +1008,7 @@
           </button>
           <div class="mobile-download-menu" id="mobile-download-menu">
             <button type="button" onclick="exportMobileRecords('info_cards')">下载信息卡</button>
+            <button type="button" onclick="exportMobileRecords('archives')">下载工人档案 (PDF)</button>
           </div>
         </div>
       </div>
@@ -1027,7 +1203,19 @@
         </div>
       </div>
 
-      <!-- 重新设计的在线答题筛选器卡片 -->
+      <!-- 理论考试入口快捷条 -->
+      <div class="exam-quick-bar">
+        <div style="font-size: 0.9rem; color: var(--text-main);">
+          <strong>焊工理论考试入口：</strong>
+          <span style="color: var(--text-muted);">免登录扫码/链接答题，交卷前强制手写签字，自动关联工人电子档案</span>
+        </div>
+        <div class="exam-quick-bar-actions">
+          <a href="/exam" target="_blank" rel="noopener" class="btn btn-primary" style="width:auto; margin:0; padding:6px 12px; font-size:0.84rem; text-decoration:none; background:#10b981; border-color:#10b981;">打开考试页</a>
+          <button type="button" class="btn btn-secondary" style="width:auto; margin:0; padding:6px 12px; font-size:0.84rem;" onclick="copyExamPageLink()">复制考试链接</button>
+        </div>
+      </div>
+
+      <!-- 理论考试筛选器卡片 -->
       <div class="filter-card">
         <div class="filter-grid exam-filter-grid">
           <!-- 工作单位 -->
@@ -1041,9 +1229,9 @@
             <label class="filter-label">考试科目</label>
             <select id="exam-filter-type" class="form-control filter-control" onchange="handleExamTypeFilterChange()">
               <option value="">全部科目</option>
-              <option value="普工">普工</option>
               <option value="焊工">焊工</option>
               <option value="探伤">探伤</option>
+              <option value="普工">普工</option>
               <option value="高处作业">高处作业</option>
               <option value="吊装作业">吊装作业</option>
               <option value="电工">电工</option>
@@ -1065,7 +1253,7 @@
         </div>
       </div>
 
-      <div class="table-wrapper">
+      <div class="table-wrapper" role="region" tabindex="0" aria-label="理论考试记录列表">
         <table>
           <thead>
             <tr>
@@ -1074,6 +1262,7 @@
               <th>考试科目</th>
               <th>得分</th>
               <th>是否通过</th>
+              <th>签字状态</th>
               <th>答题时间</th>
               <th>操作</th>
             </tr>
@@ -1303,6 +1492,26 @@
       </div>
     </div>
   </div>
+
+  <!-- 工人考核电子档案弹窗（原生 top-layer dialog） -->
+  <dialog id="employee-archive-modal" class="archive-dialog" closedby="any" aria-labelledby="archive-modal-title">
+    <div class="archive-dialog-bar">
+      <h3 id="archive-modal-title">焊工考核电子档案</h3>
+      <div class="archive-dialog-actions">
+        <button type="button" class="btn btn-primary" id="archive-export-pdf-btn" style="width:auto; margin:0; padding:6px 12px; font-size:0.82rem; background:#10b981; border-color:#10b981;" onclick="exportCurrentEmployeeArchivePdf()">导出 PDF</button>
+        <button type="button" class="btn btn-secondary" style="width:auto; margin:0; padding:6px 12px; font-size:0.82rem;" onclick="closeEmployeeArchiveModal()">关闭</button>
+      </div>
+    </div>
+    <div id="archive-modal-body" class="archive-dialog-body"></div>
+  </dialog>
+
+  <dialog id="archive-image-dialog" class="archive-image-dialog" closedby="any" aria-label="档案图片放大预览">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <span id="archive-image-caption" style="font-size:0.9rem; font-weight:600;">图片预览</span>
+      <button type="button" class="btn btn-secondary" style="width:auto; margin:0; padding:4px 10px; font-size:0.8rem;" onclick="closeArchiveImageDialog()">关闭</button>
+    </div>
+    <img id="archive-image-el" src="" alt="" style="display:block; max-width:100%; max-height:76dvh; margin:0 auto; object-fit:contain; background:#ffffff; border-radius:6px;">
+  </dialog>
 
   <!-- 答题详情模态框 -->
   <div id="exam-detail-modal" class="modal" onclick="closeExamDetailModal()">
@@ -1939,6 +2148,7 @@
 
       var btnExcel = document.getElementById('btn-export-excel');
       var btnGate = document.getElementById('btn-export-gate');
+      var btnArchives = document.getElementById('btn-export-archives');
       var btnRestore = document.getElementById('btn-export-restore');
 
       if (tab === 'records') {
@@ -1946,6 +2156,7 @@
         document.getElementById('admin-content-records').classList.add('active');
         if (btnExcel) btnExcel.style.display = 'inline-flex';
         if (btnGate) btnGate.style.display = 'inline-flex';
+        if (btnArchives) btnArchives.style.display = 'inline-flex';
         if (btnRestore) btnRestore.style.display = 'none';
         loadRecords();
       } else if (tab === 'pending') {
@@ -1953,6 +2164,7 @@
         document.getElementById('admin-content-pending').classList.add('active');
         if (btnExcel) btnExcel.style.display = 'none';
         if (btnGate) btnGate.style.display = 'none';
+        if (btnArchives) btnArchives.style.display = 'none';
         if (btnRestore) btnRestore.style.display = 'none';
         loadPendingUsers();
       } else if (tab === 'restore') {
@@ -1960,6 +2172,7 @@
         document.getElementById('admin-content-restore').classList.add('active');
         if (btnExcel) btnExcel.style.display = 'none';
         if (btnGate) btnGate.style.display = 'none';
+        if (btnArchives) btnArchives.style.display = 'none';
         if (btnRestore) btnRestore.style.display = 'inline-flex';
         loadRestoreRecords();
       } else if (tab === 'exam') {
@@ -1967,7 +2180,9 @@
         document.getElementById('admin-content-exam').classList.add('active');
         if (btnExcel) btnExcel.style.display = 'none';
         if (btnGate) btnGate.style.display = 'none';
+        if (btnArchives) btnArchives.style.display = 'none';
         if (btnRestore) btnRestore.style.display = 'none';
+        loadExamSubjectOptions();
         loadExamRecords();
         loadExamCompanyOptions();
         loadExamApprovals();
@@ -1976,6 +2191,7 @@
         document.getElementById('admin-content-config').classList.add('active');
         if (btnExcel) btnExcel.style.display = 'none';
         if (btnGate) btnGate.style.display = 'none';
+        if (btnArchives) btnArchives.style.display = 'none';
         if (btnRestore) btnRestore.style.display = 'none';
         loadSystemConfig();
       }
@@ -2619,6 +2835,23 @@
         if (r.latest_welding_cancel_reason) {
           examResultItemsHtml += `<div class="admin-history-info-item"><span class="admin-history-info-label">放弃补考理由</span><span class="admin-history-info-value" style="color:var(--danger-color, #ef4444);font-weight:600;" title="${escapeHtml(r.latest_welding_cancel_reason)}">${escapeHtml(r.latest_welding_cancel_reason)}</span></div>`;
         }
+        const theoryScore = r.latest_exam_score;
+        const hasTheory = theoryScore !== null && theoryScore !== undefined;
+        let theoryText = '未考理论';
+        let theoryColor = 'var(--text-muted, #94a3b8)';
+        if (hasTheory) {
+          if (Number(r.is_exam_signed) === 1 && Number(r.is_exam_passed) === 1) {
+            theoryText = `理论合格（${theoryScore}分·已签字）`;
+            theoryColor = 'var(--success-color, #10b981)';
+          } else if (Number(r.is_exam_passed) === 1) {
+            theoryText = `理论合格（${theoryScore}分·待签字）`;
+            theoryColor = 'var(--warning-color, #f59e0b)';
+          } else {
+            theoryText = `理论未通过（${theoryScore}分）`;
+            theoryColor = 'var(--danger-color, #ef4444)';
+          }
+        }
+        examResultItemsHtml += `<div class="admin-history-info-item"><span class="admin-history-info-label">理论考试</span><span class="admin-history-info-value" style="color:${theoryColor};font-weight:600;" title="${escapeHtml(theoryText)}">${escapeHtml(theoryText)}</span></div>`;
         tr.innerHTML = `
           <td style="text-align: center;"><input type="checkbox" class="record-checkbox" value="${r.id}" ${checkedAttr} onchange="handleSingleCheckboxChange(this, ${r.id})" onclick="event.stopPropagation()" style="width: 18px; height: 18px; cursor: pointer;"></td>
           <td style="vertical-align: top;">
@@ -2654,6 +2887,7 @@
           <td style="text-align: center;">
             <div style="display: flex; flex-direction: column; gap: 4px; align-items: center;">
               <button class="btn btn-primary" style="padding: 4px 8px; font-size: 0.8rem; width: auto; background: #6366f1; border-color: #6366f1;" onclick="openRecordDetail(${r.id})">详情</button>
+              <button class="btn btn-secondary" style="padding: 4px 8px; font-size: 0.8rem; width: auto; margin-left: 0;" onclick="openEmployeeArchive(${r.id})">档案</button>
               <button class="btn btn-primary" style="padding:4px 8px;font-size:.8rem;width:auto;" onclick="downloadInformationCard(${r.id}, '${escapeHtml(r.name)}')">信息卡</button>
               ${weldingExamAction}
               ${certificateAction}
@@ -3086,6 +3320,9 @@
         Array.from(selectedRecordsMap.keys()).forEach((recordId, index) => {
           setTimeout(() => downloadFileWithToken('/api/record/download_info_card/' + recordId, '信息卡.pdf', false), index * 250);
         });
+      } else if (format === 'archives') {
+        const archivesUrl = '/api/admin/export/archives?ids=' + encodeURIComponent(ids);
+        downloadFileWithToken(archivesUrl, '工人考核档案汇总.zip', false);
       } else if (format === 'excel') {
         const url = '/api/admin/export/excel?ids=' + encodeURIComponent(ids);
         downloadFileWithToken(url, '培训人员信息表.xlsx', false);
@@ -3288,7 +3525,14 @@
       if (record.latest_welding_cancel_reason) {
         cells.push(['放弃补考理由', record.latest_welding_cancel_reason]);
       }
+      const dTheoryScore = record.latest_exam_score;
+      const dTheoryText = (dTheoryScore !== null && dTheoryScore !== undefined)
+        ? (Number(record.is_exam_signed) === 1 && Number(record.is_exam_passed) === 1
+            ? `理论合格（${dTheoryScore}分·已签字）`
+            : (Number(record.is_exam_passed) === 1 ? `理论合格（${dTheoryScore}分·待签字）` : `理论未通过（${dTheoryScore}分）`))
+        : '未考理论';
       cells.push(
+        ['理论成绩', dTheoryText],
         ['最终状态', finalText],
         ['考试次数', `${Number(record.welding_exam_count || 0)} 次`],
         ['录入人员', record.recorder_name || '--'],
@@ -4163,6 +4407,10 @@
       var html = '';
       records.forEach(function(record) {
         var isPass = record.score >= 90;
+        var isSigned = Number(record.is_signed) === 1;
+        var signStatusHtml = isSigned
+          ? '<span style="color:#10b981; font-weight:600;">已签字</span>'
+          : (isPass ? '<span style="color:#f59e0b; font-weight:600;">待签字</span>' : '<span style="color:var(--text-muted);">—</span>');
         var hasHistory = record.history && record.history.length > 1;
         
         // 判断是否为当天答题
@@ -4192,13 +4440,14 @@
           '<td>' + escapeHtml(record.exam_type) + '</td>' +
           '<td style="font-weight: 600; color: ' + (isPass ? '#10b981' : '#ef4444') + ';">' + record.score + '分</td>' +
           '<td>' + (isPass ? '<span style="color: #10b981; font-weight: 600;">通过</span>' : '<span style="color: #ef4444; font-weight: 600;">未通过</span>') + '</td>' +
+          '<td>' + signStatusHtml + '</td>' +
           '<td>' + formatDateTime(record.created_at) + '</td>' +
           '<td><button class="btn btn-primary" style="padding: 4px 10px; font-size: 0.85rem;" onclick="event.stopPropagation(); viewExamDetail(' + record.id + ')">查看详情</button></td>' +
           '</tr>';
           
         if (hasHistory) {
           var subTableHtml = '<tr id="history-row-' + record.id + '" style="display: none; background: rgba(0, 0, 0, 0.25);">' +
-            '<td colspan="7" style="padding: 12px 20px;">' +
+            '<td colspan="8" style="padding: 12px 20px;">' +
             '  <div style="border-left: 3px solid var(--primary-color); padding-left: 12px; margin: 4px 0 10px 0; font-size: 0.88rem; font-weight: 600; color: #a5b4fc;">历史考试明细记录：</div>' +
             '  <table style="width: 100%; border-collapse: collapse; font-size: 0.82rem; background: rgba(255, 255, 255, 0.02); border-radius: 6px; overflow: hidden; border: 1px solid rgba(255,255,255,0.05);">' +
             '    <thead>' +
@@ -4206,21 +4455,27 @@
             '        <th style="padding: 8px 12px; width: 60px;">序号</th>' +
             '        <th style="padding: 8px 12px;">答题交卷时间</th>' +
             '        <th style="padding: 8px 12px; width: 120px;">考试用时</th>' +
-            '        <th style="padding: 8px 12px; width: 100px;">得分</th>' +
-            '        <th style="padding: 8px 12px; width: 100px;">评定结果</th>' +
-            '        <th style="padding: 8px 12px; width: 120px;">操作</th>' +
+            '        <th style="padding: 8px 12px; width: 90px;">得分</th>' +
+            '        <th style="padding: 8px 12px; width: 90px;">评定结果</th>' +
+            '        <th style="padding: 8px 12px; width: 90px;">签字状态</th>' +
+            '        <th style="padding: 8px 12px; width: 110px;">操作</th>' +
             '      </tr>' +
             '    </thead>' +
             '    <tbody>';
             
           record.history.forEach(function(hItem, hIdx) {
             var hPass = hItem.score >= 90;
+            var hSigned = Number(hItem.is_signed) === 1;
+            var hSignHtml = hSigned
+              ? '<span style="color:#10b981; font-weight:500;">已签字</span>'
+              : (hPass ? '<span style="color:#f59e0b; font-weight:500;">待签字</span>' : '<span style="color:var(--text-muted);">—</span>');
             subTableHtml += '<tr style="border-bottom: 1px solid rgba(255, 255, 255, 0.04); color: var(--text-main);">' +
               '  <td style="padding: 8px 12px; color: var(--text-muted);">' + (hIdx + 1) + '</td>' +
               '  <td style="padding: 8px 12px;">' + formatDateTime(hItem.created_at) + '</td>' +
               '  <td style="padding: 8px 12px;">' + hItem.duration + '</td>' +
               '  <td style="padding: 8px 12px; font-weight: 600; color: ' + (hPass ? '#10b981' : '#ef4444') + ';">' + hItem.score + '分</td>' +
               '  <td style="padding: 8px 12px;">' + (hPass ? '<span style="color: #10b981; font-weight: 500;">通过</span>' : '<span style="color: #ef4444; font-weight: 500;">未通过</span>') + '</td>' +
+              '  <td style="padding: 8px 12px;">' + hSignHtml + '</td>' +
               '  <td style="padding: 6px 12px;"><button class="btn btn-secondary" style="padding: 2px 8px; font-size: 0.75rem; background: rgba(255,255,255,0.05); border: 1px solid var(--glass-border);" onclick="event.stopPropagation(); viewExamDetail(' + hItem.id + ')">查看详情</button></td>' +
               '</tr>';
           });
@@ -4464,12 +4719,279 @@
       }
     }
 
+    function copyExamPageLink() {
+      var url = window.location.origin + '/exam';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(function() {
+          showAlert('success', '已复制考试链接：' + url);
+        }).catch(function() {
+          window.prompt('请复制理论考试链接：', url);
+        });
+      } else {
+        window.prompt('请复制理论考试链接：', url);
+      }
+    }
+
+    async function loadExamSubjectOptions() {
+      var sel = document.getElementById('exam-filter-type');
+      if (!sel) return;
+      try {
+        var res = await fetch('/api/exam_subjects');
+        var data = await res.json();
+        if (res.ok && data.code === 200 && Array.isArray(data.data) && data.data.length > 0) {
+          var prev = sel.value || '';
+          sel.innerHTML = '<option value="">全部科目</option>' + data.data.map(function(s) {
+            return '<option value="' + escapeHtml(s.name) + '">' + escapeHtml(s.name) + '</option>';
+          }).join('');
+          sel.value = prev;
+        }
+      } catch (e) {}
+    }
+
+    function withAuthMediaToken(url) {
+      if (!url) return '';
+      if (url.startsWith('/uploads/idcards/') || url.startsWith('/uploads/signatures/') || url.startsWith('/uploads/cards/') || url.startsWith('/uploads/temp_ids/')) {
+        return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token || '');
+      }
+      return url;
+    }
+
+    function installDialogClosedByFallback(dialogEl) {
+      if (!dialogEl || (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype)) return;
+      dialogEl.addEventListener('click', function(event) {
+        if (event.target !== dialogEl) return;
+        var rect = dialogEl.getBoundingClientRect();
+        var outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+        if (outside) dialogEl.close();
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', function() {
+      installDialogClosedByFallback(document.getElementById('employee-archive-modal'));
+      installDialogClosedByFallback(document.getElementById('archive-image-dialog'));
+      loadExamSubjectOptions();
+    });
+
+    var currentArchiveRecordId = null;
+    var currentArchiveExamId = null;
+    var currentArchiveData = null;
+
+    function openArchiveImageDialog(src, caption) {
+      var dialogEl = document.getElementById('archive-image-dialog');
+      var imgEl = document.getElementById('archive-image-el');
+      var capEl = document.getElementById('archive-image-caption');
+      if (!dialogEl || !imgEl || !src) return;
+      imgEl.src = src;
+      imgEl.alt = caption || '图片预览';
+      if (capEl) capEl.textContent = caption || '图片预览';
+      if (!dialogEl.open) dialogEl.showModal();
+    }
+
+    function closeArchiveImageDialog() {
+      var dialogEl = document.getElementById('archive-image-dialog');
+      if (dialogEl && dialogEl.open) dialogEl.close();
+    }
+
+    function closeEmployeeArchiveModal() {
+      var dialogEl = document.getElementById('employee-archive-modal');
+      if (dialogEl && dialogEl.open) dialogEl.close();
+    }
+
+    async function openEmployeeArchive(recordId, examRecordId) {
+      var dialogEl = document.getElementById('employee-archive-modal');
+      var bodyEl = document.getElementById('archive-modal-body');
+      var exportBtn = document.getElementById('archive-export-pdf-btn');
+      if (!dialogEl || !bodyEl) return;
+
+      currentArchiveRecordId = Number(recordId);
+      currentArchiveExamId = examRecordId ? Number(examRecordId) : null;
+      currentArchiveData = null;
+      if (exportBtn) exportBtn.disabled = true;
+
+      bodyEl.innerHTML = '<div class="archive-sheet" style="text-align:center; padding:42px 20px; color:var(--text-muted);">正在生成电子档案视图…</div>';
+      if (!dialogEl.open) dialogEl.showModal();
+
+      try {
+        var url = '/api/admin/records/' + encodeURIComponent(recordId) + '/archive';
+        if (currentArchiveExamId) url += '?exam_record_id=' + encodeURIComponent(currentArchiveExamId);
+        var response = await fetch(url, { headers: { 'Authorization': token } });
+        var result = await response.json();
+        if (!response.ok || result.code !== 200 || !result.data) {
+          throw new Error((result && (result.detail || result.message)) || '加载工人档案失败');
+        }
+        currentArchiveData = result.data;
+        currentArchiveExamId = result.data.exam ? Number(result.data.exam.id) : null;
+        if (exportBtn) exportBtn.disabled = false;
+        renderEmployeeArchiveModal(result.data);
+      } catch (err) {
+        bodyEl.innerHTML = '<div class="archive-sheet" style="text-align:center; padding:36px 20px; color:#f87171;">' + escapeHtml(err.message || '加载失败') + '</div>';
+      }
+    }
+
+    function switchArchiveExamAttempt(recordId, examRecordId) {
+      openEmployeeArchive(recordId, Number(examRecordId));
+    }
+
+    function exportCurrentEmployeeArchivePdf() {
+      if (!currentArchiveRecordId) return;
+      var url = '/api/admin/records/' + encodeURIComponent(currentArchiveRecordId) + '/archive/pdf';
+      if (currentArchiveExamId) url += '?exam_record_id=' + encodeURIComponent(currentArchiveExamId);
+      var empName = (currentArchiveData && currentArchiveData.basic && currentArchiveData.basic.name) || ('员工' + currentArchiveRecordId);
+      downloadFileWithToken(url, empName + '_焊工考核档案.pdf', false);
+    }
+
+    function renderArchivePhotoCard(label, url) {
+      if (!url) {
+        return '<div class="archive-photo-card"><div class="archive-photo-empty">暂无照片</div><span>' + escapeHtml(label) + '</span></div>';
+      }
+      var authUrl = withAuthMediaToken(url);
+      return '<div class="archive-photo-card"><img src="' + escapeHtml(authUrl) + '" alt="' + escapeHtml(label) + '" onclick="openArchiveImageDialog(this.src, \'' + escapeHtml(label) + '\')"><span>' + escapeHtml(label) + '</span></div>';
+    }
+
+    function renderEmployeeArchiveModal(data) {
+      var bodyEl = document.getElementById('archive-modal-body');
+      var titleEl = document.getElementById('archive-modal-title');
+      if (!bodyEl || !data) return;
+
+      var basic = data.basic || {};
+      var media = data.media || {};
+      var exam = data.exam || null;
+      var welding = data.welding_exam || {};
+      var history = Array.isArray(data.exam_history) ? data.exam_history : [];
+      if (titleEl) titleEl.textContent = (basic.name || '工人') + ' · 焊工考核电子档案';
+
+      var statusCls = data.archive_status === '已完成' ? 'done' : (data.archive_status === '待签字' ? 'wait' : 'none');
+
+      var welderCerts = Array.isArray(media.welder_cert_urls) ? media.welder_cert_urls : [];
+      var specialCerts = Array.isArray(media.special_cert_urls) ? media.special_cert_urls : [];
+      var photoStripHtml =
+        renderArchivePhotoCard('人员大头照', media.photo_url || '') +
+        renderArchivePhotoCard('身份证影像', media.idcard_url || '') +
+        renderArchivePhotoCard('焊工证', welderCerts[0] || '') +
+        renderArchivePhotoCard('特种作业人员证', specialCerts[0] || '');
+
+      var examSwitchHtml = '';
+      if (history.length > 1) {
+        examSwitchHtml = '<label style="font-size:0.78rem; color:var(--text-muted); font-weight:500;">切换考核记录：<select style="padding:3px 6px; border:1px solid rgba(255,255,255,0.2); border-radius:4px; background:#1e293b; color:#f8fafc;" onchange="switchArchiveExamAttempt(' + Number(data.record_id) + ', this.value)">' +
+          history.map(function(h, idx) {
+            var selected = exam && Number(exam.id) === Number(h.id) ? 'selected' : '';
+            var label = '第' + (history.length - idx) + '次 · ' + h.exam_type + ' · ' + h.score + '分' + (h.is_signed ? ' (已签字)' : (h.is_passed ? ' (待签字)' : ' (未通过)'));
+            return '<option value="' + Number(h.id) + '" ' + selected + '>' + escapeHtml(label) + '</option>';
+          }).join('') + '</select></label>';
+      }
+
+      var examSectionHtml = '<div style="padding:14px; border:1px dashed rgba(255,255,255,0.12); border-radius:8px; color:var(--text-muted); text-align:center;">该人员尚未参加焊工理论在线考核。</div>';
+      if (exam) {
+        var sigUrl = exam.signature_url ? withAuthMediaToken(exam.signature_url) : '';
+        var details = Array.isArray(exam.details) ? exam.details : [];
+        examSectionHtml =
+          '<div class="archive-kv-grid">' +
+            '<div class="archive-kv-item wide"><span class="archive-kv-label">考试科目</span><span class="archive-kv-val">' + escapeHtml(exam.exam_type || '—') + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">理论得分</span><span class="archive-kv-val"><strong style="color:' + (exam.is_passed ? '#34d399' : '#f87171') + ';">' + Number(exam.score) + ' 分</strong>（' + escapeHtml(exam.exam_status) + '）</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">签字状态</span><span class="archive-kv-val"><strong style="color:' + (exam.is_signed ? '#34d399' : '#fbbf24') + ';">' + escapeHtml(exam.sign_status) + '</strong></span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">答题用时</span><span class="archive-kv-val">' + escapeHtml(exam.duration || '—') + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">签字时间</span><span class="archive-kv-val">' + escapeHtml(exam.signed_at || '—') + '</span></div>' +
+          '</div>' +
+          '<div class="archive-sig-box">' +
+            '<div><div style="font-weight:600; color:var(--text-main); font-size:0.86rem;">本人理论考核确认签字</div><div style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">交卷前本人手写签字确认</div></div>' +
+            (sigUrl ? '<div class="archive-sig-frame"><img src="' + escapeHtml(sigUrl) + '" alt="本人手写签字" class="archive-sig-img" onclick="openArchiveImageDialog(this.src, \'本人手写签字\')"></div>' : '<span style="color:#fbbf24; font-weight:600; font-size:0.82rem;">' + (exam.is_passed ? '合格待签字确认' : '未达到合格签字线') + '</span>') +
+          '</div>';
+
+        if (details.length > 0) {
+          examSectionHtml +=
+            '<div class="archive-answer-list" aria-label="理论答题明细">' +
+              details.map(function(item, i) {
+                var ok = Number(item.is_correct) === 1;
+                return '<div class="archive-answer-card">' +
+                  '<div class="archive-answer-top">' +
+                    '<span class="archive-q-badge ' + (ok ? 'ok' : 'err') + '">' + (i + 1) + '</span>' +
+                    '<p class="archive-q-text">' + escapeHtml(item.question || '') + '</p>' +
+                  '</div>' +
+                  '<div class="archive-answer-meta">' +
+                    '<span>作答：<strong style="color:' + (ok ? '#34d399' : '#f87171') + ';">' + escapeHtml(item.user_answer || '未答') + '</strong></span>' +
+                    '<span>标准：<strong style="color:#34d399;">' + escapeHtml(item.correct_answer || '') + '</strong></span>' +
+                    '<span style="color:' + (ok ? '#34d399' : '#f87171') + '; font-weight:600;">' + (ok ? '正确' : '错误') + '</span>' +
+                  '</div>' +
+                '</div>';
+              }).join('') +
+            '</div>';
+        }
+      }
+
+      var wPhotos = [].concat(
+        (welding.photo_urls || []).map(function(u, i) { return { label: '实操照 ' + (i + 1), url: u }; }),
+        (welding.ndt_photo_urls || []).map(function(u, i) { return { label: '探伤照 ' + (i + 1), url: u }; }),
+        welding.certificate_url ? [{ label: '合格证', url: welding.certificate_url }] : []
+      );
+      var weldingMediaHtml = wPhotos.length > 0
+        ? '<div class="archive-photo-strip" style="margin-top:4px;">' + wPhotos.slice(0, 8).map(function(item) { return renderArchivePhotoCard(item.label, item.url); }).join('') + '</div>'
+        : '';
+
+      var overallText = welding.overall_status || '未考核';
+      var overallColor = overallText.indexOf('不合格') >= 0 ? '#f87171' : (overallText.indexOf('合格') >= 0 ? '#34d399' : '#fbbf24');
+      var weldingHtml =
+        '<div class="archive-kv-grid">' +
+          '<div class="archive-kv-item"><span class="archive-kv-label">外观检测</span><span class="archive-kv-val">' + escapeHtml(welding.result_text || '未考核') + '</span></div>' +
+          '<div class="archive-kv-item"><span class="archive-kv-label">探伤检测</span><span class="archive-kv-val">' + escapeHtml(welding.ndt_status_text || '—') + '</span></div>' +
+          '<div class="archive-kv-item"><span class="archive-kv-label">综合结论</span><span class="archive-kv-val"><strong style="color:' + overallColor + ';">' + escapeHtml(overallText) + '</strong></span></div>' +
+          '<div class="archive-kv-item"><span class="archive-kv-label">实操次数 / 最近时间</span><span class="archive-kv-val">' + Number(welding.attempt_count || 0) + ' 次 · ' + escapeHtml(welding.created_at || '—') + '</span></div>' +
+          (welding.defect_issues ? '<div class="archive-kv-item wide"><span class="archive-kv-label">外观缺陷说明</span><span class="archive-kv-val">' + escapeHtml(welding.defect_issues) + '</span></div>' : '') +
+          (welding.cancel_reason ? '<div class="archive-kv-item wide"><span class="archive-kv-label">放弃补考理由</span><span class="archive-kv-val" style="color:#f87171;">' + escapeHtml(welding.cancel_reason) + '</span></div>' : '') +
+        '</div>' + weldingMediaHtml;
+
+      bodyEl.innerHTML =
+        '<div class="archive-sheet">' +
+          '<div class="archive-sheet-header">' +
+            '<div><h4 class="archive-sheet-title">焊工考核电子档案</h4><div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">存档日期：' + escapeHtml(data.generated_at || '') + '</div></div>' +
+            '<div class="archive-meta-pills"><span>档案编号：<strong style="color:var(--text-main);">' + escapeHtml(data.archive_no || '') + '</strong></span><span class="archive-status-tag ' + statusCls + '">' + escapeHtml(data.archive_status || '未完成') + '</span></div>' +
+          '</div>' +
+          '<div class="archive-sec-title"><span>一、基本信息与证件影像</span></div>' +
+          '<div class="archive-kv-grid">' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">姓名</span><span class="archive-kv-val"><strong>' + escapeHtml(basic.name) + '</strong></span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">性别 / 年龄</span><span class="archive-kv-val">' + escapeHtml(basic.gender) + ' / ' + escapeHtml(basic.age) + '岁</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">身份证号</span><span class="archive-kv-val" style="font-family:monospace;">' + escapeHtml(basic.id_card) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">联系电话</span><span class="archive-kv-val">' + escapeHtml(basic.phone) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">培训单位</span><span class="archive-kv-val">' + escapeHtml(basic.company) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">班组</span><span class="archive-kv-val">' + escapeHtml(basic.team) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">岗位/工种</span><span class="archive-kv-val">' + escapeHtml(basic.job) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">区域权限</span><span class="archive-kv-val">' + escapeHtml(basic.region_auth) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">考试项目</span><span class="archive-kv-val">' + escapeHtml(basic.exam_project) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">证件作业项</span><span class="archive-kv-val">' + escapeHtml(basic.certificate_work_item) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">焊工代号</span><span class="archive-kv-val">' + escapeHtml(basic.welder_code) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">证件有效期</span><span class="archive-kv-val">' + escapeHtml(basic.certificate_expiry) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">建档 / 退场时间</span><span class="archive-kv-val">' + escapeHtml(basic.created_at) + ' / ' + escapeHtml(basic.exit_date) + '</span></div>' +
+            '<div class="archive-kv-item"><span class="archive-kv-label">录入人</span><span class="archive-kv-val">' + escapeHtml(basic.recorder_name) + '</span></div>' +
+            '<div class="archive-kv-item wide"><span class="archive-kv-label">常住地址</span><span class="archive-kv-val">' + escapeHtml(basic.address) + '</span></div>' +
+          '</div>' +
+          '<div class="archive-photo-strip">' + photoStripHtml + '</div>' +
+          '<div class="archive-sec-title"><span>二、理论考试记录与本人签字</span>' + examSwitchHtml + '</div>' +
+          examSectionHtml +
+          '<div class="archive-conclusion ' + (data.archive_status === '已完成' ? '' : 'warn') + '">' + escapeHtml(data.conclusion || '') + '</div>' +
+          '<div class="archive-sec-title"><span>三、实操与探伤考核情况</span></div>' +
+          weldingHtml +
+        '</div>';
+    }
+
     function renderExamDetail(data) {
       var container = document.getElementById('exam-detail-content');
       if (!container || !data) return;
       
       var details = data.details || [];
       var isPass = data.score >= 90;
+      var isSigned = Number(data.is_signed) === 1 && data.signature_url;
+      var signStateText = isSigned ? '<span style="color:#10b981;font-weight:600;">已手写签字</span>' : (isPass ? '<span style="color:#f59e0b;font-weight:600;">合格待签字</span>' : '<span style="color:var(--text-muted);">未达签字线</span>');
+      var sigBlockHtml = '';
+      if (isSigned) {
+        var sigSrc = withAuthMediaToken(data.signature_url);
+        sigBlockHtml = '<div style="margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; background:rgba(255,255,255,0.04); padding:10px 12px; border-radius:8px; border:1px solid rgba(255,255,255,0.08);">' +
+          '<span style="font-size:0.86rem; color:var(--text-muted);">本人手写签字：</span>' +
+          '<img src="' + escapeHtml(sigSrc) + '" alt="本人手写签字" style="max-height:64px; max-width:220px; background:#ffffff; border-radius:6px; padding:4px 8px; cursor:pointer;" onclick="openArchiveImageDialog(this.src, \'本人手写签字\')">' +
+          (data.signed_at ? '<span style="font-size:0.8rem; color:var(--text-muted);">签字时间：' + escapeHtml(data.signed_at) + '</span>' : '') +
+        '</div>';
+      }
+      var archiveLinkHtml = data.matched_record_id
+        ? '<div style="margin-top:10px;"><button type="button" class="btn btn-secondary" style="width:auto; padding:6px 12px; font-size:0.84rem;" onclick="closeExamDetailModal(); openEmployeeArchive(' + Number(data.matched_record_id) + ', ' + Number(data.id) + ');">查看工人完整档案</button></div>'
+        : '';
       
       var html = '<div style="margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid rgba(255,255,255,0.1);">' +
         '<div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; font-size: 0.95rem;">' +
@@ -4478,8 +5000,12 @@
         '<div><strong>考试科目：</strong>' + escapeHtml(data.exam_type) + '</div>' +
         '<div><strong>得分：</strong><span style="color: ' + (isPass ? '#10b981' : '#ef4444') + ';">' + data.score + '分</span></div>' +
         '<div><strong>是否通过：</strong>' + (isPass ? '<span style="color: #10b981;">通过</span>' : '<span style="color: #ef4444;">未通过</span>') + '</div>' +
-        '<div><strong>用时：</strong>' + data.duration + '</div>' +
+        '<div><strong>用时：</strong>' + escapeHtml(data.duration || '') + '</div>' +
+        '<div><strong>签字状态：</strong>' + signStateText + '</div>' +
+        '<div><strong>签字时间：</strong>' + escapeHtml(data.signed_at || '—') + '</div>' +
         '</div>' +
+        sigBlockHtml +
+        archiveLinkHtml +
         '</div>' +
         '<h4 style="margin-bottom: 15px; color: var(--text-muted);">答题详情</h4>';
       
@@ -4492,7 +5018,7 @@
           '<p style="margin-bottom: 8px; line-height: 1.5;">' + escapeHtml(item.question) + '</p>' +
           '<div style="font-size: 0.9rem;">' +
           '<span style="color: var(--text-muted);">您的答案：</span>' +
-          '<span style="color: ' + (isCorrect ? '#ef4444' : '#10b981') + '; margin-left: 8px;">' + escapeHtml(item.user_answer) + '</span>' +
+          '<span style="color: ' + (isCorrect ? '#10b981' : '#ef4444') + '; margin-left: 8px;">' + escapeHtml(item.user_answer) + '</span>' +
           '<span style="color: var(--text-muted); margin-left: 15px;">正确答案：</span>' +
           '<span style="color: #10b981; margin-left: 8px;">' + escapeHtml(item.correct_answer) + '</span>' +
           '<span style="margin-left: 15px; color: ' + (isCorrect ? '#10b981' : '#ef4444') + '; font-weight: 600;">' + (isCorrect ? '回答正确' : '回答错误') + '</span>' +
@@ -5338,11 +5864,11 @@
     <button class="app-tab active" type="button" data-tab="records" aria-selected="true" onclick="switchAdminTab('records'); setMobileTab('records')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10a2 2 0 0 1 2 2v16H5V5a2 2 0 0 1 2-2Z"></path><path d="M9 8h6M9 12h6M9 16h4"></path></svg><span class="app-tab-label">记录</span></button>
     <button class="app-tab" type="button" data-tab="pending" aria-selected="false" onclick="switchAdminTab('pending'); setMobileTab('pending')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"></circle><path d="M3 21v-2a6 6 0 0 1 12 0v2"></path><path d="M16 11a3 3 0 1 0 0-6M17 21v-2a6 6 0 0 0-3-5.2"></path></svg><span class="app-tab-label">注册管理</span></button>
     <button class="app-tab" type="button" data-tab="restore" aria-selected="false" onclick="switchAdminTab('restore'); setMobileTab('restore')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"></path><path d="M3 4v5h5"></path><path d="M12 7v5l3 2"></path></svg><span class="app-tab-label">门禁</span></button>
-    <button class="app-tab" type="button" data-tab="exam" aria-selected="false" onclick="switchAdminTab('exam'); setMobileTab('exam')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 19 8-14 8 14"></path><path d="M6.5 15h11"></path></svg><span class="app-tab-label">考试</span></button>
+    <button class="app-tab" type="button" data-tab="exam" aria-selected="false" onclick="switchAdminTab('exam'); setMobileTab('exam')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 19 8-14 8 14"></path><path d="M6.5 15h11"></path></svg><span class="app-tab-label">理论考试</span></button>
     <button class="app-tab" type="button" data-tab="config" aria-selected="false" onclick="switchAdminTab('config'); setMobileTab('config')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.1 2.1-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56v.1h-3v-.1A1.7 1.7 0 0 0 10.7 18.6a1.7 1.7 0 0 0-1.88.34l-.06.06-2.1-2.1.06-.06A1.7 1.7 0 0 0 7.06 15 1.7 1.7 0 0 0 5.5 14H5.4v-3h.1A1.7 1.7 0 0 0 7.06 10a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.1-2.1.06.06A1.7 1.7 0 0 0 10.7 6.36a1.7 1.7 0 0 0 1.03-1.56V4.7h3v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.1 2.1-.06.06A1.7 1.7 0 0 0 19.4 10a1.7 1.7 0 0 0 1.56 1h.1v3h-.1A1.7 1.7 0 0 0 19.4 15Z"></path></svg><span class="app-tab-label">设置</span></button>
   </nav>
   <section id="mobile-admin-live" aria-label="培训管理移动端"></section>
-  <script src="/static/admin-mobile-live.js?v=1.0.15"></script>
+  <script src="/static/admin-mobile-live.js?v=1.0.16"></script>
 
 </body>
 </html>

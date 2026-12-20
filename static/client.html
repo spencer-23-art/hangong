@@ -453,7 +453,10 @@
       <span>录入人员：</span><strong id="user-name">--</strong>
       <span style="margin-left: 15px;">工作单位：</span><strong id="user-company">--</strong>
     </div>
-    <button class="btn-logout" onclick="logout()">退出登录</button>
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <button type="button" class="btn-logout" style="background:rgba(16,185,129,0.16); border-color:rgba(16,185,129,0.4); color:#6ee7b7;" onclick="window.open('/exam', '_blank')">理论考试</button>
+      <button class="btn-logout" onclick="logout()">退出登录</button>
+    </div>
   </div>
 
   <!-- 页签导航 -->
@@ -1076,7 +1079,14 @@
       if (row.latest_welding_cancel_reason) {
         statusItems.push(['放弃补考理由', row.latest_welding_cancel_reason]);
       }
+      const cTheoryScore = row.latest_exam_score;
+      const cTheoryText = (cTheoryScore !== null && cTheoryScore !== undefined)
+        ? (Number(row.is_exam_signed) === 1 && Number(row.is_exam_passed) === 1
+            ? `理论合格（${cTheoryScore}分·已签字）`
+            : (Number(row.is_exam_passed) === 1 ? `理论合格（${cTheoryScore}分·待签字）` : `理论未通过（${cTheoryScore}分）`))
+        : '未考理论';
       statusItems.push(
+        ['理论考试', cTheoryText],
         ['最终状态', summary.finalText],
         ['考试次数', `${Number(row.welding_exam_count || 0)} 次`],
         ['录入时间', String(row.created_at || '--').replace('T', ' ').slice(0, 16)]
@@ -1208,6 +1218,22 @@
             if (row.latest_welding_cancel_reason) {
               examResultItemsHtml += `<div class="history-info-item"><span class="history-info-label">放弃补考理由</span><span class="history-info-value" style="color:var(--danger-color, #ef4444);font-weight:600;" title="${escapeHtml(row.latest_welding_cancel_reason)}">${escapeHtml(row.latest_welding_cancel_reason)}</span></div>`;
             }
+            const hTheoryScore = row.latest_exam_score;
+            let hTheoryText = '未考理论';
+            let hTheoryColor = 'var(--text-muted, #94a3b8)';
+            if (hTheoryScore !== null && hTheoryScore !== undefined) {
+              if (Number(row.is_exam_signed) === 1 && Number(row.is_exam_passed) === 1) {
+                hTheoryText = `理论合格（${hTheoryScore}分·已签字）`;
+                hTheoryColor = 'var(--success-color, #10b981)';
+              } else if (Number(row.is_exam_passed) === 1) {
+                hTheoryText = `理论合格（${hTheoryScore}分·待签字）`;
+                hTheoryColor = 'var(--warning-color, #f59e0b)';
+              } else {
+                hTheoryText = `理论未通过（${hTheoryScore}分）`;
+                hTheoryColor = 'var(--danger-color, #ef4444)';
+              }
+            }
+            examResultItemsHtml += `<div class="history-info-item"><span class="history-info-label">理论考试</span><span class="history-info-value" style="color:${hTheoryColor};font-weight:600;" title="${escapeHtml(hTheoryText)}">${escapeHtml(hTheoryText)}</span></div>`;
             tr.innerHTML = `
               <td class="history-select-cell" style="text-align:center; vertical-align:top;"><input type="checkbox" class="history-checkbox" value="${row.id}" ${selectedHistoryRecordIds.has(row.id) ? 'checked' : ''} aria-label="选择${escapeHtml(row.name)}" onchange="handleHistoryCheckboxChange(this, ${row.id})" style="width:18px;height:18px;cursor:pointer;"></td>
               <td class="history-photo-cell" style="vertical-align: top;">
