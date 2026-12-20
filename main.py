@@ -5399,6 +5399,95 @@ def get_exam():
             headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
         )
 
+
+def _load_qr_poster_font(size: int):
+    for fp in (
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+    ):
+        if os.path.isfile(fp):
+            try:
+                return ImageFont.truetype(fp, size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _render_exam_qr_png(target_url: str, poster: bool = False) -> bytes:
+    """使用 ReportLab QRCode 矩阵 + PIL 生成高清考试二维码或可打印海报 PNG。"""
+    from reportlab.graphics.barcode import qr as rl_qr
+
+    widget = rl_qr.QrCodeWidget(target_url, barLevel="M")
+    widget.qr.make()
+    n = widget.qr.getModuleCount()
+    border = 4
+    scale = 16
+    grid = np.full((n + 2 * border, n + 2 * border), 255, dtype=np.uint8)
+    for r in range(n):
+        for c in range(n):
+            if widget.qr.isDark(r, c):
+                grid[r + border, c + border] = 0
+    qr_size = (n + 2 * border) * scale
+    qr_img = (
+        Image.fromarray(grid, mode="L")
+        .resize((qr_size, qr_size), Image.Resampling.NEAREST)
+        .convert("RGB")
+    )
+
+    if not poster:
+        buf = io.BytesIO()
+        qr_img.save(buf, format="PNG", optimize=True)
+        return buf.getvalue()
+
+    W, H = 720, 880
+    card = Image.new("RGB", (W, H), (255, 255, 255))
+    draw = ImageDraw.Draw(card)
+    # 边框与顶部色带
+    draw.rectangle([20, 20, W - 20, H - 20], outline=(203, 213, 225), width=2)
+    draw.rectangle([20, 20, W - 20, 148], fill=(30, 58, 138))
+
+    title_font = _load_qr_poster_font(38)
+    sub_font = _load_qr_poster_font(22)
+    url_font = _load_qr_poster_font(20)
+
+    def _draw_centered(text: str, y: int, font, fill):
+        bbox = draw.textbbox((0, 0), text, font=font)
+        tw = bbox[2] - bbox[0]
+        draw.text(((W - tw) // 2, y), text, font=font, fill=fill)
+
+    _draw_centered("焊工理论考核 · 扫码答题", 46, title_font, (255, 255, 255))
+    _draw_centered("微信或手机浏览器扫描下方二维码进入答题", 104, sub_font, (219, 234, 254))
+
+    target_qr_px = 560
+    qr_resized = qr_img.resize((target_qr_px, target_qr_px), Image.Resampling.NEAREST)
+    qr_x = (W - target_qr_px) // 2
+    qr_y = 196
+    draw.rectangle([qr_x - 10, qr_y - 10, qr_x + target_qr_px + 10, qr_y + target_qr_px + 10], outline=(226, 232, 240), width=2)
+    card.paste(qr_resized, (qr_x, qr_y))
+
+    _draw_centered("交卷前须本人手写签字确认 · 成绩自动关联工人档案", 782, sub_font, (51, 65, 85))
+    _draw_centered(target_url, 822, url_font, (100, 116, 139))
+
+    buf = io.BytesIO()
+    card.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+# 动态生成焊工理论考试二维码（免登录，自动适配当前访问域名/IP 与端口）
+@app.get("/api/exam/qrcode")
+def get_exam_qrcode(request: Request, poster: int = 0, download: int = 0):
+    scheme = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
+    target_url = f"{scheme}://{host}/exam"
+    png_bytes = _render_exam_qr_png(target_url, poster=bool(poster))
+    headers = {"Cache-Control": "no-store"}
+    if download:
+        fname = "焊工理论考试二维码(打印版).png" if poster else "焊工理论考试二维码.png"
+        headers["Content-Disposition"] = f"attachment; filename*=utf-8''{urllib.parse.quote(fname)}"
+    return Response(content=png_bytes, media_type="image/png", headers=headers)
+
 # 诊断服务器环境的调试接口（S3: 收敛为仅管理员可访问，避免公网泄露服务器/数据库信息）
 @app.get("/api/debug/check_env")
 def check_env(admin = Depends(get_admin_user)):

@@ -1211,6 +1211,7 @@
         </div>
         <div class="exam-quick-bar-actions">
           <a href="/exam" target="_blank" rel="noopener" class="btn btn-primary" style="width:auto; margin:0; padding:6px 12px; font-size:0.84rem; text-decoration:none; background:#10b981; border-color:#10b981;">打开考试页</a>
+          <button type="button" class="btn btn-primary" style="width:auto; margin:0; padding:6px 12px; font-size:0.84rem;" onclick="openExamQrModal()">考试二维码</button>
           <button type="button" class="btn btn-secondary" style="width:auto; margin:0; padding:6px 12px; font-size:0.84rem;" onclick="copyExamPageLink()">复制考试链接</button>
         </div>
       </div>
@@ -1511,6 +1512,22 @@
       <button type="button" class="btn btn-secondary" style="width:auto; margin:0; padding:4px 10px; font-size:0.8rem;" onclick="closeArchiveImageDialog()">关闭</button>
     </div>
     <img id="archive-image-el" src="" alt="" style="display:block; max-width:100%; max-height:76dvh; margin:0 auto; object-fit:contain; background:#ffffff; border-radius:6px;">
+  </dialog>
+
+  <dialog id="exam-qr-modal" class="archive-image-dialog" closedby="any" aria-labelledby="exam-qr-title" style="max-width:440px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+      <span id="exam-qr-title" style="font-size:0.98rem; font-weight:700;">焊工理论考试二维码</span>
+      <button type="button" class="btn btn-secondary" style="width:auto; margin:0; padding:4px 10px; font-size:0.8rem;" onclick="closeExamQrModal()">关闭</button>
+    </div>
+    <div style="background:#ffffff; border-radius:10px; padding:10px; text-align:center;">
+      <img id="exam-qr-img" src="" alt="焊工理论考试二维码" style="display:block; width:100%; max-width:360px; margin:0 auto; border-radius:6px;">
+    </div>
+    <div id="exam-qr-url-text" style="margin-top:10px; font-size:0.82rem; color:#cbd5e1; text-align:center; word-break:break-all;"></div>
+    <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:12px;">
+      <a class="btn btn-primary" href="/api/exam/qrcode?poster=1&download=1" style="width:auto; margin:0; padding:7px 14px; font-size:0.84rem; text-decoration:none; background:#10b981; border-color:#10b981;">下载打印版</a>
+      <a class="btn btn-secondary" href="/api/exam/qrcode?download=1" style="width:auto; margin:0; padding:7px 14px; font-size:0.84rem; text-decoration:none;">下载纯二维码</a>
+      <button type="button" class="btn btn-secondary" style="width:auto; margin:0; padding:7px 14px; font-size:0.84rem;" onclick="copyExamPageLink()">复制链接</button>
+    </div>
   </dialog>
 
   <!-- 答题详情模态框 -->
@@ -4766,9 +4783,25 @@
       });
     }
 
+    function openExamQrModal() {
+      var dialogEl = document.getElementById('exam-qr-modal');
+      var imgEl = document.getElementById('exam-qr-img');
+      var urlEl = document.getElementById('exam-qr-url-text');
+      if (!dialogEl || !imgEl) return;
+      imgEl.src = '/api/exam/qrcode?poster=1&_=' + Date.now();
+      if (urlEl) urlEl.textContent = window.location.origin + '/exam';
+      if (!dialogEl.open) dialogEl.showModal();
+    }
+
+    function closeExamQrModal() {
+      var dialogEl = document.getElementById('exam-qr-modal');
+      if (dialogEl && dialogEl.open) dialogEl.close();
+    }
+
     document.addEventListener('DOMContentLoaded', function() {
       installDialogClosedByFallback(document.getElementById('employee-archive-modal'));
       installDialogClosedByFallback(document.getElementById('archive-image-dialog'));
+      installDialogClosedByFallback(document.getElementById('exam-qr-modal'));
       loadExamSubjectOptions();
     });
 
@@ -5868,7 +5901,7 @@
     <button class="app-tab" type="button" data-tab="config" aria-selected="false" onclick="switchAdminTab('config'); setMobileTab('config')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.1 2.1-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56v.1h-3v-.1A1.7 1.7 0 0 0 10.7 18.6a1.7 1.7 0 0 0-1.88.34l-.06.06-2.1-2.1.06-.06A1.7 1.7 0 0 0 7.06 15 1.7 1.7 0 0 0 5.5 14H5.4v-3h.1A1.7 1.7 0 0 0 7.06 10a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.1-2.1.06.06A1.7 1.7 0 0 0 10.7 6.36a1.7 1.7 0 0 0 1.03-1.56V4.7h3v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.1 2.1-.06.06A1.7 1.7 0 0 0 19.4 10a1.7 1.7 0 0 0 1.56 1h.1v3h-.1A1.7 1.7 0 0 0 19.4 15Z"></path></svg><span class="app-tab-label">设置</span></button>
   </nav>
   <section id="mobile-admin-live" aria-label="培训管理移动端"></section>
-  <script src="/static/admin-mobile-live.js?v=1.0.16"></script>
+  <script src="/static/admin-mobile-live.js?v=1.0.17"></script>
 
 </body>
 </html>
