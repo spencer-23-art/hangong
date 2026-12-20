@@ -555,12 +555,38 @@ class _NumberedCanvas(pdf_canvas.Canvas):
         self.restoreState()
 
 
-def _load_rl_image(fs_path: str | None, max_w: float, max_h: float, flatten_white: bool = True):
-    """Load and EXIF-orient an image safely into a proportional ReportLab Image flowable."""
+def _load_rl_image(
+    fs_path: str | None,
+    max_w: float,
+    max_h: float,
+    flatten_white: bool = True,
+    as_png: bool = False,
+):
+    """Load an image into a proportional ReportLab Image, embedding baseline RGB JPEGs directly."""
     if not fs_path or not os.path.isfile(fs_path):
         return None
     try:
         with PILImage.open(fs_path) as im:
+            orig_w, orig_h = im.size
+            if orig_w <= 0 or orig_h <= 0:
+                return None
+
+            orientation = im.getexif().get(274, 1)
+            is_progressive = bool(im.info.get("progressive"))
+            if (
+                not as_png
+                and im.format == "JPEG"
+                and im.mode == "RGB"
+                and orientation in (None, 1)
+                and not is_progressive
+            ):
+                ratio = min(max_w / float(orig_w), max_h / float(orig_h))
+                draw_w = max(1.0, orig_w * ratio)
+                draw_h = max(1.0, orig_h * ratio)
+                with open(fs_path, "rb") as f:
+                    buf = io.BytesIO(f.read())
+                return RLImage(buf, width=draw_w, height=draw_h)
+
             im = ImageOps.exif_transpose(im)
             if flatten_white and im.mode in ("RGBA", "LA", "P"):
                 rgba = im.convert("RGBA")
@@ -576,7 +602,10 @@ def _load_rl_image(fs_path: str | None, max_w: float, max_h: float, flatten_whit
             draw_w = max(1.0, orig_w * ratio)
             draw_h = max(1.0, orig_h * ratio)
             buf = io.BytesIO()
-            im.save(buf, format="PNG")
+            if as_png:
+                im.save(buf, format="PNG", optimize=True)
+            else:
+                im.save(buf, format="JPEG", quality=85, optimize=True)
             buf.seek(0)
         return RLImage(buf, width=draw_w, height=draw_h)
     except Exception:
@@ -898,7 +927,7 @@ def render_employee_archive_pdf(archive: dict) -> bytes:
 
     # 4. Section III: Personal Signature Confirmation
     story.append(_p("三、本人签字确认", s_section))
-    sig_img = _load_rl_image(media.get("signature_fs_path"), 54 * mm, 19 * mm)
+    sig_img = _load_rl_image(media.get("signature_fs_path"), 54 * mm, 19 * mm, as_png=True)
     if sig_img and exam and exam["is_signed"]:
         sig_label = f"{exam['exam_type']}理论考核"
         sig_time = f"签字时间：{str(exam['signed_at'] or '—')[:16]}"
