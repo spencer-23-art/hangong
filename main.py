@@ -3765,6 +3765,23 @@ def export_restore_photos(ids: str = None, admin = Depends(get_admin_user)):
         raise HTTPException(status_code=404, detail="未找到对应的记录")
     return _zip_download_response(pack_photos_zip(records), "恢复人员照片.zip")
 
+# 题库导入模板下载（免登录，方便管理员与出题人员直接获取标准 Excel 模板）
+@app.get("/api/exam_bank/template")
+def download_exam_bank_template():
+    template_path = os.path.join(TEMPLATE_DIR, "题库导入模板.xlsx")
+    if not os.path.isfile(template_path):
+        raise HTTPException(status_code=404, detail="题库模板文件不存在")
+    fname = "焊工理论题库导入模板.xlsx"
+    return FileResponse(
+        template_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{urllib.parse.quote(fname)}",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 # 题库上传更新
 @app.post("/api/admin/upload_exam_bank")
 async def upload_exam_bank(

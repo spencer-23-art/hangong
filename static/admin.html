@@ -1363,9 +1363,10 @@
               <h3 style="margin-bottom: 20px; font-size: 1.25rem; color: var(--text-main); border-bottom: 1px solid var(--glass-border); padding-bottom: 12px; text-align: left;">安全考试题库管理</h3>
               
               <!-- 新增科目表单 -->
-              <div style="display: flex; gap: 10px; margin-bottom: 24px; align-items: center; justify-content: flex-start;">
+              <div style="display: flex; gap: 10px; margin-bottom: 24px; align-items: center; justify-content: flex-start; flex-wrap: wrap;">
                 <input type="text" id="cfg-new-subject" class="form-control" style="margin-bottom: 0; flex: 1; max-width: 260px;" placeholder="输入新科目名称 (如: 起重工)">
                 <button type="button" class="btn btn-primary" onclick="addExamSubject()" style="width: auto; padding: 0 20px; margin-bottom: 0; white-space: nowrap;">新增科目</button>
+                <a href="/api/exam_bank/template" class="btn btn-secondary" style="width: auto; padding: 0 16px; margin-bottom: 0; white-space: nowrap; text-decoration: none; display: inline-flex; align-items: center;">下载题库模板</a>
               </div>
 
               <div id="exam-banks-container" style="display: flex; flex-direction: column; gap: 14px; text-align: left;">
@@ -5901,7 +5902,7 @@
     <button class="app-tab" type="button" data-tab="config" aria-selected="false" onclick="switchAdminTab('config'); setMobileTab('config')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.1 2.1-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56v.1h-3v-.1A1.7 1.7 0 0 0 10.7 18.6a1.7 1.7 0 0 0-1.88.34l-.06.06-2.1-2.1.06-.06A1.7 1.7 0 0 0 7.06 15 1.7 1.7 0 0 0 5.5 14H5.4v-3h.1A1.7 1.7 0 0 0 7.06 10a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.1-2.1.06.06A1.7 1.7 0 0 0 10.7 6.36a1.7 1.7 0 0 0 1.03-1.56V4.7h3v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.1 2.1-.06.06A1.7 1.7 0 0 0 19.4 10a1.7 1.7 0 0 0 1.56 1h.1v3h-.1A1.7 1.7 0 0 0 19.4 15Z"></path></svg><span class="app-tab-label">设置</span></button>
   </nav>
   <section id="mobile-admin-live" aria-label="培训管理移动端"></section>
-  <script src="/static/admin-mobile-live.js?v=1.0.17"></script>
+  <script src="/static/admin-mobile-live.js?v=1.0.18"></script>
 
 </body>
 </html>

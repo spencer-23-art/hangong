@@ -388,7 +388,7 @@
   function settingsBankPanel() {
     var subjects = state.settings.subjects;
     if (!subjects) return settingsDetailHeader('考试题库', '科目、题目与导入更新') + '<div class="empty-state">正在读取考试科目…</div>';
-    return settingsDetailHeader('考试题库', '科目、题目与导入更新') + '<div class="sheet"><div class="settings-inline-add"><input id="mobile-bank-subject" type="text" placeholder="输入新科目名称"><button type="button" onclick="mobileAdminAddExamSubject()">新增科目</button></div><div class="settings-list">' +
+    return settingsDetailHeader('考试题库', '科目、题目与导入更新') + '<div class="sheet"><a href="/api/exam_bank/template" class="small-action" style="text-decoration:none; display:inline-flex; align-items:center; margin-bottom:10px;">下载题库模板 (.xlsx)</a><div class="settings-inline-add"><input id="mobile-bank-subject" type="text" placeholder="输入新科目名称"><button type="button" onclick="mobileAdminAddExamSubject()">新增科目</button></div><div class="settings-list">' +
       (subjects.length ? subjects.map(function (subject) { return '<div class="settings-list-card"><div><strong>' + esc(subject.name) + '</strong><small>Excel 题库可直接上传更新</small></div><div class="settings-list-actions"><label class="small-action">上传<input type="file" accept=".xlsx" onchange="mobileAdminUploadExamSubject(' + jsArg(subject.name) + ',this)"></label><button class="small-action danger-action" type="button" onclick="mobileAdminDeleteExamSubject(' + jsArg(subject.name) + ')">删除</button></div></div>'; }).join('') : '<div class="empty-state">暂未配置考试科目</div>') + '</div></div>';
   }
   function settingsAdminsPanel() {
