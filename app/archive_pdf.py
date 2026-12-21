@@ -25,6 +25,7 @@ from reportlab.platypus import (
     Table,
     TableStyle,
 )
+from app.exam_bank import exam_detail_from_row
 
 PASSING_SCORE = 90
 
@@ -367,10 +368,10 @@ def build_employee_archive_data(
     details = []
     if selected_exam:
         cursor.execute(
-            "SELECT question, user_answer, correct_answer, is_correct FROM exam_details WHERE exam_record_id = ? ORDER BY id ASC",
+            "SELECT * FROM exam_details WHERE exam_record_id = ? ORDER BY id ASC",
             (selected_exam["id"],),
         )
-        details = [_row_to_dict(d) for d in cursor.fetchall()]
+        details = [exam_detail_from_row(d) for d in cursor.fetchall()]
 
     site_photos = _parse_json_dict(record.get("site_photo_paths"))
     welder_cert_fs = []
@@ -1089,14 +1090,18 @@ def render_employee_archive_pdf(archive: dict) -> bytes:
                 parent=s_td_c,
                 textColor=_PASS_GREEN if is_corr else _FAIL_RED,
             )
-            q_cell = [
-                _p(q_text, s_td_l),
-                _p("A. 对     B. 错", s_opt),
-            ]
+            question_type = item.get("question_type") or "判断题"
+            options = item.get("options") or {}
+            q_cell = [_p(q_text, s_td_l)]
+            if question_type == "判断题":
+                q_cell.append(_p("A. 对     B. 错", s_opt))
+            else:
+                for key, value in options.items():
+                    q_cell.append(_p(f"{key}. {value}", s_opt))
             detail_rows.append(
                 [
                     _p(str(idx), s_td_c),
-                    _p("判断", s_td_c),
+                    _p(question_type.removesuffix("题"), s_td_c),
                     q_cell,
                     _p(u_ans, s_td_c),
                     _p(c_ans, s_td_c),

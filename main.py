@@ -79,6 +79,7 @@ except Exception as e:
 
 # D6: 统一从 app.config 引用路径常量，避免多处重复定义
 from app.config import DB_PATH, UPLOAD_DIR, TEMP_IDS_DIR, REDIS_URL, CARDS_DIR, SIGNATURES_DIR
+from app.exam_bank import exam_detail_from_row, normalize_exam_answer, read_exam_questions
 from app.archive_pdf import (
     build_employee_archive_data,
     archive_to_public_dict,
@@ -413,44 +414,30 @@ def save_exam_subjects_list(subjects: list):
         cursor.execute("INSERT OR REPLACE INTO configs (key, value) VALUES ('exam_subjects', ?)", (json.dumps(subjects, ensure_ascii=False),))
         conn.commit()
 
-# 考试题库内存缓存，结构: { exam_type: { "mtime": 12345, "answers": { ... } } }
+# 按文件缓存完整题库，出题与后端判分共用同一份解析结果。
 EXAM_QUESTIONS_CACHE = {}
 
-def get_exam_questions_answers(exam_type: str) -> dict:
-    exam_file_map = get_exam_file_map()
-    file_name = exam_file_map.get(exam_type)
-    if not file_name:
-        raise HTTPException(status_code=400, detail="未知的考试类型")
-        
+def get_exam_bank_questions(file_name: str) -> list:
     file_path = os.path.join('shiti', file_name)
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="题库文件不存在")
-        
-    mtime = os.path.getmtime(file_path)
-    
-    if exam_type in EXAM_QUESTIONS_CACHE:
-        cache_data = EXAM_QUESTIONS_CACHE[exam_type]
+
+    mtime = os.stat(file_path).st_mtime_ns
+    if file_name in EXAM_QUESTIONS_CACHE:
+        cache_data = EXAM_QUESTIONS_CACHE[file_name]
         if cache_data.get('mtime') == mtime:
-            return cache_data.get('answers')
-            
-    wb = openpyxl.load_workbook(file_path, read_only=True) # 使用 read_only 加速解析
-    ws = wb.active
-    shiti_answers = {}
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        if len(row) >= 4 and row[1] and row[3]:
-            question_text = str(row[1]).strip()
-            ans = str(row[3]).strip()
-            if ans in ['对', '正确', '√', 'T', 'True']:
-                ans = '对'
-            elif ans in ['错', '错误', '×', 'F', 'False']:
-                ans = '错'
-            shiti_answers[question_text] = ans
-            
-    EXAM_QUESTIONS_CACHE[exam_type] = {
+            return cache_data['questions']
+
+    try:
+        questions = read_exam_questions(file_path)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    EXAM_QUESTIONS_CACHE[file_name] = {
         'mtime': mtime,
-        'answers': shiti_answers
+        'questions': questions
     }
-    return shiti_answers
+    return questions
 
 # S4: Token 签名密钥优先从环境变量读取，避免硬编码进源码造成泄露后可伪造任意 Token。
 # 未设置环境变量时使用一个进程级随机值（重启后所有已签发 Token 失效），保证默认安全。
@@ -1247,12 +1234,22 @@ def init_db():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         exam_record_id INTEGER NOT NULL,
         question TEXT NOT NULL,
+        question_type TEXT DEFAULT '判断题',
+        options_json TEXT DEFAULT '{}',
         user_answer TEXT NOT NULL,
         correct_answer TEXT NOT NULL,
         is_correct INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY(exam_record_id) REFERENCES exam_records(id)
     )
     ''')
+    for column, definition in (
+        ("question_type", "TEXT DEFAULT '判断题'"),
+        ("options_json", "TEXT DEFAULT '{}'"),
+    ):
+        try:
+            cursor.execute(f"ALTER TABLE exam_details ADD COLUMN {column} {definition}")
+        except sqlite3.OperationalError:
+            pass
     # 系统配置表
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS configs (
@@ -3802,17 +3799,9 @@ async def upload_exam_bank(
 
     # 验证文件有效性
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True)
-        ws = wb.active
-        count = 0
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if len(row) >= 4 and row[1] and row[3]:
-                count += 1
-        wb.close()
-        if count == 0:
-            raise HTTPException(status_code=400, detail="题库文件中未找到有效题目（需B列题目+D列答案）")
-    except HTTPException:
-        raise
+        count = len(read_exam_questions(io.BytesIO(content)))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         print(f"[Error] 题库文件解析失败: {e}")
         raise HTTPException(status_code=400, detail="题库文件格式错误，无法解析")
@@ -3820,12 +3809,17 @@ async def upload_exam_bank(
     # 保存文件
     os.makedirs('shiti', exist_ok=True)
     target_path = os.path.join('shiti', target_filename)
-    with open(target_path, 'wb') as f:
-        f.write(content)
-    
-    # 清除缓存
-    if exam_type in EXAM_QUESTIONS_CACHE:
-        del EXAM_QUESTIONS_CACHE[exam_type]
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir='shiti', delete=False) as f:
+            temp_path = f.name
+            f.write(content)
+        os.replace(temp_path, target_path)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+    EXAM_QUESTIONS_CACHE.pop(target_filename, None)
     
     return {"code": 200, "message": f"{exam_type}题库更新成功", "question_count": count}
 
@@ -4240,23 +4234,15 @@ def get_questions(file: str):
         raise HTTPException(status_code=404, detail="试题文件不存在")
     
     try:
-        wb = openpyxl.load_workbook(file_path)
-        ws = wb.active
-        
-        questions = []
-        # 表头：题目类型、题目、解析、正确答案、答案A...
-        # 跳过第一行表头，从第二行开始读取
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if len(row) >= 4 and row[1] and row[3]:
-                question_text = str(row[1]).strip()
-                
-                # 仅返回题目，屏蔽正确答案以防前端网络拦截作弊
-                question = {
-                    "question": question_text
-                }
-                questions.append(question)
-        
+        # 只下发题干、题型和选项，不泄露正确答案或解析。
+        fields = ("id", "question", "question_type", "options")
+        questions = [
+            {field: question[field] for field in fields}
+            for question in get_exam_bank_questions(file)
+        ]
         return {"code": 200, "data": questions}
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"读取试题失败: {e}")
         raise HTTPException(status_code=500, detail="读取试题失败")
@@ -4323,7 +4309,7 @@ def save_exam_record(data: dict):
         exam_type = data.get('exam_type')
         duration = data.get('duration')
         started_at = (data.get('started_at') or '').strip()[:32] or None
-        user_answers = data.get('answers', [])  # 格式: [{"question": "xxx", "user_answer": "对/错"}]
+        user_answers = data.get('answers', [])
         signature_data = (data.get('signature_data') or '').strip()
 
         if not name or not exam_type or len(id_last6) != 6:
@@ -4333,7 +4319,12 @@ def save_exam_record(data: dict):
         clean_sig_img = _process_signature_data_url(signature_data)
 
         # 1. 在后端重新加载正确答案，确保防作弊安全性（使用缓存优化）
-        shiti_answers = get_exam_questions_answers(exam_type)
+        file_name = get_exam_file_map().get(exam_type)
+        if not file_name:
+            raise HTTPException(status_code=400, detail="未知的考试类型")
+        questions = get_exam_bank_questions(file_name)
+        questions_by_id = {q['id']: q for q in questions}
+        questions_by_text = {q['question']: q for q in questions}
 
         # 2. 对比计分
         correct_count = 0
@@ -4341,15 +4332,22 @@ def save_exam_record(data: dict):
         for ua in user_answers:
             q_text = ua.get('question', '').strip()
             user_ans = ua.get('user_answer', '').strip()
-            correct_ans = shiti_answers.get(q_text, '')
-
-            is_correct_bool = (user_ans == correct_ans) if correct_ans else False
+            # 使用 Excel 行号区分同名题目；兼容尚未刷新页面的旧版考生。
+            question = (questions_by_id.get(ua['question_id']) if 'question_id' in ua
+                        else questions_by_text.get(q_text))
+            if not question or question['question'] != q_text:
+                raise HTTPException(status_code=400, detail="题库已更新或题目无效，请重新开始考试")
+            correct_ans = question['correct_answer']
+            normalized = normalize_exam_answer(user_ans, question['question_type'], question['options'])
+            is_correct_bool = bool(normalized) and normalized == correct_ans
             if is_correct_bool:
                 correct_count += 1
 
             details.append({
                 "question": q_text,
-                "user_answer": user_ans,
+                "question_type": question['question_type'],
+                "options": question['options'],
+                "user_answer": normalized or user_ans,
                 "correct_answer": correct_ans,
                 "is_correct": 1 if is_correct_bool else 0
             })
@@ -4416,9 +4414,10 @@ def save_exam_record(data: dict):
         # 插入答题详情
         for d in details:
             cursor.execute('''
-                INSERT INTO exam_details (exam_record_id, question, user_answer, correct_answer, is_correct)
-                VALUES (?, ?, ?, ?, ?)
-            ''', (record_id, d["question"], d["user_answer"], d["correct_answer"], d["is_correct"]))
+                INSERT INTO exam_details (exam_record_id, question, question_type, options_json, user_answer, correct_answer, is_correct)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''', (record_id, d["question"], d["question_type"], json.dumps(d["options"], ensure_ascii=False),
+                  d["user_answer"], d["correct_answer"], d["is_correct"]))
 
         os.makedirs(SIGNATURES_DIR, exist_ok=True)
         filename = f"sign_{record_id}_{uuid.uuid4().hex[:12]}.png"
@@ -4655,14 +4654,7 @@ def get_exam_record_detail(record_id: int, current_user = Depends(get_admin_user
         cursor.execute("SELECT * FROM exam_details WHERE exam_record_id = ? ORDER BY id", (record_id,))
         details = cursor.fetchall()
         
-        detail_list = []
-        for d in details:
-            detail_list.append({
-                "question": d['question'],
-                "user_answer": d['user_answer'],
-                "correct_answer": d['correct_answer'],
-                "is_correct": d['is_correct']
-            })
+        detail_list = [exam_detail_from_row(d) for d in details]
 
         ex_last6 = (record['id_last6'] or '').strip() if 'id_last6' in record.keys() else ''
         matched_record_id = None
@@ -4793,8 +4785,11 @@ def download_exam_record(record_id: int, admin = Depends(get_admin_user)):
     h_run.font.size = Pt(12)
     
     for idx, item in enumerate(details):
+        item = exam_detail_from_row(item)
         p = doc.add_paragraph()
-        p.add_run(f"{idx + 1}. 题目：{item['question']}\n").bold = True
+        p.add_run(f"{idx + 1}. 【{item['question_type']}】{item['question']}\n").bold = True
+        for key, value in item['options'].items():
+            p.add_run(f"   {key + '. ' if item['question_type'] != '判断题' else ''}{value}\n")
         
         user_ans = item['user_answer']
         corr_ans = item['correct_answer']

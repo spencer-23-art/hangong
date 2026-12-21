@@ -4939,8 +4939,9 @@
                 return '<div class="archive-answer-card">' +
                   '<div class="archive-answer-top">' +
                     '<span class="archive-q-badge ' + (ok ? 'ok' : 'err') + '">' + (i + 1) + '</span>' +
-                    '<p class="archive-q-text">' + escapeHtml(item.question || '') + '</p>' +
+                    '<p class="archive-q-text">' + escapeHtml((item.question_type || '判断题') + ' · ' + (item.question || '')) + '</p>' +
                   '</div>' +
+                  renderExamDetailOptions(item) +
                   '<div class="archive-answer-meta">' +
                     '<span>作答：<strong style="color:' + (ok ? '#34d399' : '#f87171') + ';">' + escapeHtml(item.user_answer || '未答') + '</strong></span>' +
                     '<span>标准：<strong style="color:#34d399;">' + escapeHtml(item.correct_answer || '') + '</strong></span>' +
@@ -5049,7 +5050,8 @@
           '<div style="display: flex; align-items: flex-start; gap: 10px;">' +
           '<span style="display: inline-flex; background: ' + (isCorrect ? '#10b981' : '#ef4444') + '; color: white; width: 24px; height: 24px; border-radius: 50%; align-items: center; justify-content: center; font-size: 0.8rem; flex-shrink: 0;">' + (idx + 1) + '</span>' +
           '<div style="flex: 1;">' +
-          '<p style="margin-bottom: 8px; line-height: 1.5;">' + escapeHtml(item.question) + '</p>' +
+          '<p style="margin-bottom: 8px; line-height: 1.5;">' + escapeHtml((item.question_type || '判断题') + ' · ' + item.question) + '</p>' +
+          renderExamDetailOptions(item) +
           '<div style="font-size: 0.9rem;">' +
           '<span style="color: var(--text-muted);">您的答案：</span>' +
           '<span style="color: ' + (isCorrect ? '#10b981' : '#ef4444') + '; margin-left: 8px;">' + escapeHtml(item.user_answer) + '</span>' +
@@ -5063,6 +5065,14 @@
       }).join('');
       
       container.innerHTML = html;
+    }
+
+    function renderExamDetailOptions(item) {
+      if (item.question_type === '判断题') return '';
+      const options = Object.entries(item.options || {});
+      if (!options.length) return '';
+      return '<div style="color:var(--text-muted);font-size:0.8rem;line-height:1.5;padding:4px 0;">' +
+        options.map(([key, text]) => '<div>' + escapeHtml(key + '. ' + text) + '</div>').join('') + '</div>';
     }
 
     function closeExamDetailModal() {
