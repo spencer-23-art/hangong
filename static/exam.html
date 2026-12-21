@@ -10,6 +10,7 @@
     * { -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0; padding: 0;
+      height: 100vh;
       height: 100dvh;
       overflow: hidden;
       overscroll-behavior: none;
@@ -24,6 +25,7 @@
     .app-shell {
       width: 100%;
       max-width: 480px;
+      height: 100vh;
       height: 100dvh;
       display: flex;
       flex-direction: column;
@@ -32,6 +34,8 @@
       box-sizing: border-box;
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
     }
 
     /* Home Indicator */
@@ -421,24 +425,6 @@
       display: flex; flex-direction: column;
       -webkit-overflow-scrolling: touch;
     }
-    .result-icon-wrap {
-      width: 76px; height: 76px;
-      border-radius: 50%;
-      display: flex; align-items: center; justify-content: center;
-      margin: 8px auto 14px;
-      flex-shrink: 0;
-    }
-    .result-icon-wrap svg { width: 38px; height: 38px; }
-    .result-icon-pass {
-      background: rgba(16,185,129,0.15);
-      border: 2px solid var(--accent-color, #10b981);
-    }
-    .result-icon-pass svg { stroke: var(--accent-color, #10b981); }
-    .result-icon-fail {
-      background: rgba(239,68,68,0.15);
-      border: 2px solid var(--danger-color, #ef4444);
-    }
-    .result-icon-fail svg { stroke: var(--danger-color, #ef4444); }
     .result-score {
       font-size: 36px; font-weight: 500;
       color: var(--text-main);
@@ -605,6 +591,91 @@
       font-size: 14px;
     }
 
+    /* 签字时把可用高度优先留给画板。极小屏幕或文字放大时仍可自然滚动。 */
+    #sign-panel .result-area,
+    #result-panel .result-area {
+      min-height: 0;
+      padding: 8px 12px 4px;
+      gap: 6px;
+    }
+    #sign-panel .result-details,
+    #result-panel .result-details {
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px 10px;
+      padding: 8px 10px;
+      margin: 0;
+    }
+    #sign-panel .detail-row,
+    #result-panel .detail-row {
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 2px;
+      border: 0;
+      padding: 2px 0;
+      font-size: 13px;
+      line-height: 1.35;
+      min-width: 0;
+      overflow-wrap: break-word;
+    }
+    #sign-panel .detail-row:last-child { grid-column: span 2; }
+    #sign-panel .sign-section,
+    #result-panel .sign-section {
+      display: flex;
+      flex: 1 0 auto;
+      flex-direction: column;
+      min-height: 0;
+      padding: 8px;
+      margin: 0;
+    }
+    #sign-panel .sign-header,
+    #result-panel .sign-header { margin-bottom: 4px; }
+    #sign-panel .sign-hint,
+    #result-panel .sign-hint { margin-bottom: 6px; line-height: 1.35; }
+    #pre-sign-pad-box,
+    #sign-pad-box { flex: 1 0 110px; height: auto; min-height: 110px; }
+    #sign-pad-container {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+    }
+    #sign-panel .sign-actions,
+    #result-panel .sign-actions { flex-shrink: 0; gap: 8px; margin-top: 6px; }
+    #sign-panel .result-footer,
+    #result-panel .result-footer { padding: 4px 12px 6px; gap: 6px; }
+    #sign-panel .result-footer .btn,
+    #result-panel .result-footer .btn { min-height: 44px; padding: 8px 10px; font-size: 15px; }
+    #result-panel .result-score { font-size: 30px; margin: 0; flex-shrink: 0; }
+    #result-panel .result-message { font-size: 14px; margin: 0; flex-shrink: 0; }
+    #result-panel .sign-section.is-complete { flex: 0 0 auto; }
+    #result-panel .sign-preview-frame { min-height: 58px; padding: 5px; margin-bottom: 4px; }
+    #result-panel .sign-preview-frame img { max-height: 64px; }
+    #result-panel.is-signing .result-footer { display: none; }
+    #result-panel .result-footer { flex-direction: row; }
+    @media (max-height: 600px) {
+      #sign-panel .detail-row,
+      #result-panel .detail-row {
+        flex-direction: row;
+        align-items: baseline;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        font-size: 12px;
+      }
+      #sign-panel .result-details,
+      #result-panel .result-details { padding: 5px 8px; gap: 4px 8px; }
+      #result-panel .result-score { font-size: 25px; line-height: 1.2; }
+    }
+    @media (max-height: 520px) and (orientation: landscape) {
+      #sign-panel .result-details,
+      #result-panel .result-details { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #sign-panel .detail-row:last-child { grid-column: auto; }
+      #sign-panel .result-area,
+      #result-panel .result-area { padding-top: 4px; }
+      #pre-sign-pad-box, #sign-pad-box { flex-basis: 80px; min-height: 80px; }
+    }
+
     @media (max-width: 360px) {
       .start-content { padding: 8px 16px 12px; }
       .start-footer { padding: 10px 16px 8px; }
@@ -691,7 +762,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="var(--primary-color, #6366f1)" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
             <div>
               <p class="info-title">考试说明</p>
-              <p class="info-text">共25题 · 限时30分钟 · 90分及格 · 交卷前需本人手写签字确认</p>
+              <p class="info-text">共25题 · 限时30分钟 · 90分及格 · 仅一次补考机会 · 交卷前需本人手写签字</p>
             </div>
           </div>
 
@@ -743,19 +814,18 @@
     <!-- ===== 交卷前本人手写签字页面 ===== -->
     <section class="panel hidden" id="sign-panel" aria-labelledby="pre-sign-title">
       <div class="result-area">
-        <div class="result-details" style="margin-bottom: 14px;">
+        <div class="result-details">
           <div class="detail-row"><span class="detail-label">考生姓名</span><span class="detail-value" id="pre-sign-name"></span></div>
           <div class="detail-row"><span class="detail-label">考试科目</span><span class="detail-value" id="pre-sign-exam"></span></div>
           <div class="detail-row"><span class="detail-label">已答题数</span><span class="detail-value" id="pre-sign-progress"></span></div>
         </div>
 
-        <div class="sign-section" style="display: block;">
+        <div class="sign-section">
           <div class="sign-header">
-            <h2 class="sign-title" id="pre-sign-title">请在下方空白处手写本人姓名</h2>
-            <span class="sign-badge" id="pre-sign-badge">必签项</span>
+            <h2 class="sign-title" id="pre-sign-title">本人手写签字</h2>
           </div>
           <p class="sign-hint" id="pre-sign-hint">答题完毕必须完成本人手写签字，否则无法提交成绩。</p>
-          <div class="sign-pad-box" id="pre-sign-pad-box" style="height: 210px;">
+          <div class="sign-pad-box" id="pre-sign-pad-box">
             <canvas id="pre-sign-canvas" class="sign-canvas" aria-label="交卷前本人手写签字画板"></canvas>
             <span class="sign-placeholder" id="pre-sign-placeholder">请在此处手写本人姓名</span>
           </div>
@@ -775,9 +845,6 @@
     <!-- ===== 结果与签字页面 ===== -->
     <section class="panel hidden" id="result-panel" aria-labelledby="result-message">
       <div class="result-area">
-        <div class="result-icon-wrap" id="result-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-        </div>
         <div class="result-score" id="result-score">0<span class="score-unit">分</span></div>
         <div class="result-message" id="result-message"></div>
 
@@ -823,7 +890,7 @@
       </div>
 
       <div class="result-footer">
-        <button type="button" class="btn btn-primary" id="restart-exam-button" onclick="restartExamDirectly()">重新答题</button>
+        <button type="button" class="btn btn-primary" id="restart-exam-button" onclick="restartExamDirectly()">补考（仅一次）</button>
         <button type="button" class="btn btn-secondary" id="back-exam-button" onclick="restartExamWithNewSubject()">更换科目 / 返回</button>
       </div>
     </section>
@@ -916,7 +983,8 @@
       timeLimit: 30 * 60,
       remainingTime: 0,
       timerInterval: null,
-      timedOut: false
+      timedOut: false,
+      canRetake: false
     };
 
     let preSignSubmitting = false;
@@ -1340,8 +1408,8 @@
       if (progEl) progEl.textContent = `${answered}/${total} 题`;
       if (hintEl) {
         hintEl.textContent = examData.timedOut
-          ? '答题时间已结束，请手写本人姓名完成签字后提交成绩。'
-          : '答题完毕必须完成本人手写签字，否则无法提交成绩。';
+          ? '答题时间已结束，请签字后提交成绩。'
+          : '请在白色区域签名后提交成绩。';
       }
       if (backBtn) backBtn.style.display = examData.timedOut ? 'none' : 'block';
       if (btnSubmit) { btnSubmit.disabled = false; btnSubmit.textContent = '签字并提交成绩'; }
@@ -1369,24 +1437,20 @@
       document.getElementById('detail-correct').textContent = opts.correctCount;
       document.getElementById('detail-time').textContent = opts.duration || '';
 
-      const icon = document.getElementById('result-icon');
       const message = document.getElementById('result-message');
 
       const isSigned = Boolean(opts.signed);
+      examData.canRetake = !isPass && opts.canRetake === true;
       if (isPass) {
-        icon.className = 'result-icon-wrap result-icon-pass';
-        icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>';
-        message.textContent = opts.customMessage || (isSigned ? '恭喜您，考试通过并已完成本人签字确认！' : '恭喜您，考试通过！请完成下方本人签字确认');
+        message.textContent = opts.customMessage || (isSigned ? '考试合格，已完成签字' : '考试合格，请完成签字');
         message.style.color = 'var(--accent-color)';
       } else {
-        icon.className = 'result-icon-wrap result-icon-fail';
-        icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-        message.textContent = '很遗憾，考试未通过（及格线90分），请重试';
+        message.textContent = examData.canRetake ? '初考不合格，还有一次补考机会' : '考试不合格，考试已结束';
         message.style.color = 'var(--danger-color)';
       }
 
       const restartButton = document.getElementById('restart-exam-button');
-      if (restartButton) restartButton.style.display = isPass ? 'none' : 'block';
+      if (restartButton) restartButton.style.display = examData.canRetake ? 'block' : 'none';
 
       const signSection = document.getElementById('sign-section');
       const signPadContainer = document.getElementById('sign-pad-container');
@@ -1399,9 +1463,12 @@
       signState.signToken = opts.signToken || '';
       signState.signed = isSigned;
       signState.submitting = false;
+      signSection.classList.toggle('is-complete', isSigned);
+      document.getElementById('result-panel').classList.toggle('is-signing',
+        isPass && !isSigned && Boolean(signState.examRecordId && signState.signToken));
 
       if (isSigned) {
-        signSection.style.display = 'block';
+        signSection.style.display = 'flex';
         signPadContainer.style.display = 'none';
         signDoneView.style.display = 'block';
         if (signHintText) signHintText.style.display = 'none';
@@ -1413,13 +1480,18 @@
         if (doneTime) doneTime.textContent = `签字时间：${opts.signedAt || formatBeijingNow(new Date())}`;
         if (backBtn) backBtn.textContent = isPass ? '返回首页' : '更换科目 / 返回';
       } else if (isPass && signState.examRecordId && signState.signToken) {
-        signSection.style.display = 'block';
-        signPadContainer.style.display = 'block';
+        signSection.style.display = 'flex';
+        signPadContainer.style.display = 'flex';
         signDoneView.style.display = 'none';
         if (signHintText) signHintText.style.display = 'block';
         signBadge.textContent = '待签字';
         signBadge.classList.remove('is-signed');
         if (backBtn) backBtn.textContent = '签字后返回';
+        const btnSubmit = document.getElementById('btn-submit-sign');
+        const btnClear = document.getElementById('btn-clear-sign');
+        btnSubmit.disabled = false;
+        btnSubmit.textContent = '确认签字';
+        btnClear.disabled = false;
         clearSignaturePad();
       } else {
         signSection.style.display = 'none';
@@ -1496,6 +1568,7 @@
             examRecordId: result.data.exam_record_id,
             signToken: result.data.sign_token,
             signed: Boolean(result.data.signed),
+            canRetake: result.data.can_retake,
             signedAt: result.data.signed_at,
             signatureDataUrl: signatureDataUrl
           });
@@ -1566,7 +1639,7 @@
       }, { passive: false });
 
       const resize = () => {
-        const rect = box.getBoundingClientRect();
+        const rect = canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1574,9 +1647,12 @@
         const targetH = Math.round(rect.height * dpr);
         if (canvas.width === targetW && canvas.height === targetH) return;
 
-        let prevDataUrl = '';
+        let previousCanvas = null;
         if (hasDrawn && canvas.width > 0 && canvas.height > 0) {
-          try { prevDataUrl = canvas.toDataURL('image/png'); } catch (e) {}
+          previousCanvas = document.createElement('canvas');
+          previousCanvas.width = canvas.width;
+          previousCanvas.height = canvas.height;
+          previousCanvas.getContext('2d').drawImage(canvas, 0, 0);
         }
 
         canvas.width = targetW;
@@ -1588,10 +1664,8 @@
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
-        if (prevDataUrl) {
-          const img = new Image();
-          img.onload = () => ctx.drawImage(img, 0, 0, rect.width, rect.height);
-          img.src = prevDataUrl;
+        if (previousCanvas) {
+          ctx.drawImage(previousCanvas, 0, 0, rect.width, rect.height);
         }
       };
 
@@ -1605,6 +1679,7 @@
         e.preventDefault();
         clearWindowSelection();
         markError(false);
+        showErr('');
         resize();
         if (canvas.setPointerCapture) {
           try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1616,8 +1691,6 @@
         pointsCount += 1;
         const placeholder = document.getElementById(cfg.placeholderId);
         if (placeholder) placeholder.style.display = 'none';
-        showErr('');
-
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, 1.5, 0, Math.PI * 2);
         ctx.fillStyle = '#0f172a';
@@ -1649,6 +1722,12 @@
 
       canvas.addEventListener('pointerup', endStroke);
       canvas.addEventListener('pointercancel', endStroke);
+      if ('ResizeObserver' in window) {
+        const observer = new ResizeObserver(() => {
+          if (!isDrawing) resize();
+        });
+        observer.observe(box);
+      }
 
       const clear = () => {
         if (ctx) {
@@ -1786,6 +1865,8 @@
         document.getElementById('sign-done-time').textContent = `签字时间：${signedAt}`;
         document.getElementById('sign-pad-container').style.display = 'none';
         document.getElementById('sign-done-view').style.display = 'block';
+        document.getElementById('sign-section').classList.add('is-complete');
+        document.getElementById('result-panel').classList.remove('is-signing');
         const hintEl = document.getElementById('sign-hint-text');
         if (hintEl) hintEl.style.display = 'none';
         const badge = document.getElementById('sign-status-badge');
@@ -1805,8 +1886,35 @@
     }
 
     async function restartExamDirectly() {
-      if (!examData.name || !examData.company || !examData.examType) {
+      if (!examData.name || !examData.company || !examData.examType || !examData.idLast6) {
         restartExamWithNewSubject();
+        return;
+      }
+      if (!examData.canRetake) return;
+      const restartButton = document.getElementById('restart-exam-button');
+      if (restartButton.disabled) return;
+      restartButton.disabled = true;
+      try {
+        const response = await fetch('/api/exam/check_eligibility', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: examData.name, id_last6: examData.idLast6, exam_type: examData.examType
+          })
+        });
+        const result = await response.json();
+        if (!response.ok || result.code !== 200) {
+          throw new Error(result.detail || '检查补考资格失败');
+        }
+        if (!result.allowed) {
+          examData.canRetake = false;
+          restartButton.style.display = 'none';
+          document.getElementById('result-message').textContent = result.detail || '考试已结束';
+          return;
+        }
+      } catch (error) {
+        alert(error.message || '检查补考资格失败，请稍后重试');
+        restartButton.disabled = false;
         return;
       }
       examData.answers = {};
@@ -1831,6 +1939,8 @@
       } catch (error) {
         console.error('加载试题失败:', error);
         alert(error.message || '加载试题失败，请稍后重试');
+      } finally {
+        restartButton.disabled = false;
       }
     }
 
@@ -1849,6 +1959,7 @@
       signState.examRecordId = null;
       signState.signToken = '';
       signState.signed = false;
+      examData.canRetake = false;
       examData.timedOut = false;
       clearPreSignPad();
       clearSignaturePad();

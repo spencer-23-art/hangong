@@ -382,6 +382,7 @@ DEFAULT_EXAM_SUBJECTS = [
 
 # 考试及格线：达到该分数后，该人员的同一科目不再允许重新答题。
 EXAM_PASSING_SCORE = 90
+EXAM_MAX_ATTEMPTS = 2
 EXAM_SIGNATURE_REQUIRED_SINCE = os.getenv("HANGONG_EXAM_SIGNATURE_REQUIRED_SINCE", "2026-12-20 00:00:00").strip()
 
 def get_exam_file_map() -> dict:
@@ -1028,20 +1029,17 @@ def get_latest_training_record(cursor, name: str, id_last6: str):
     return cursor.fetchone()
 
 
-def get_passing_exam_record(cursor, name: str, id_last6: str, exam_type: str):
-    """返回该考生当天该科目已合格的最近一次考试记录。
+def get_exam_attempts(cursor, name: str, id_last6: str, exam_type: str):
+    """返回考生同一科目的历次考试，跨日期、跨单位累计。
 
     新记录保存身份证后六位；历史记录没有该字段时，回查保留的培训记录，
-    这样人员换公司后也不会绕过“当天合格后不可重考”的规则。
+    这样人员换公司后也不会绕过考试次数限制。
     """
-    today = beijing_now().strftime("%Y-%m-%d")
     cursor.execute('''
         SELECT e.*
         FROM exam_records e
         WHERE e.name = ?
           AND e.exam_type = ?
-          AND e.score >= ?
-          AND DATE(e.created_at) = ?
           AND (
               e.id_last6 = ?
               OR (
@@ -1057,9 +1055,8 @@ def get_passing_exam_record(cursor, name: str, id_last6: str, exam_type: str):
               )
           )
         ORDER BY CASE WHEN NULLIF(TRIM(e.signature_path), '') IS NOT NULL THEN 0 ELSE 1 END, e.created_at DESC, e.id DESC
-        LIMIT 1
-    ''', (name, exam_type, EXAM_PASSING_SCORE, today, id_last6, id_last6))
-    return cursor.fetchone()
+    ''', (name, exam_type, id_last6, id_last6))
+    return cursor.fetchall()
 
 # 初始化数据库
 def init_db():
@@ -3938,7 +3935,8 @@ def check_exam_eligibility(data: dict):
             if not cursor.fetchone():
                 raise HTTPException(status_code=403, detail="请先完成身份验证")
 
-        passed = get_passing_exam_record(cursor, name, id_last6, exam_type)
+        attempts = get_exam_attempts(cursor, name, id_last6, exam_type)
+        passed = next((row for row in attempts if row['score'] >= EXAM_PASSING_SCORE), None)
         if passed:
             if not _is_qualified_exam_row(passed):
                 sign_token = generate_exam_sign_token(passed['id'], name, id_last6)
@@ -3946,7 +3944,7 @@ def check_exam_eligibility(data: dict):
                     "code": 200,
                     "allowed": False,
                     "need_sign": True,
-                    "detail": f"您今天已在{exam_type}考试中取得{passed['score']}分（已合格），请完成手写签字确认",
+                    "detail": f"您已在{exam_type}考试中取得{passed['score']}分（已合格），请完成手写签字确认",
                     "data": {
                         "exam_record_id": passed['id'],
                         "sign_token": sign_token,
@@ -3964,9 +3962,13 @@ def check_exam_eligibility(data: dict):
                 "code": 200,
                 "allowed": False,
                 "need_sign": False,
-                "detail": f"您今天已在{exam_type}考试中取得{passed['score']}分并完成签字，无需重复答题"
+                "detail": f"您已在{exam_type}考试中取得{passed['score']}分并完成签字，无需重复答题"
             }
-        return {"code": 200, "allowed": True}
+        remaining = max(0, EXAM_MAX_ATTEMPTS - len(attempts))
+        if not remaining:
+            return {"code": 200, "allowed": False, "need_sign": False,
+                    "attempts_remaining": 0, "detail": "初考及补考均未通过，考试已结束"}
+        return {"code": 200, "allowed": True, "attempts_remaining": remaining}
     finally:
         conn.close()
 
@@ -4361,6 +4363,8 @@ def save_exam_record(data: dict):
         cursor = conn.cursor()
 
         # Never trust the company sent by the browser for an existing trainee.
+        # Serialize eligibility checks and inserts so simultaneous submissions cannot exceed the limit.
+        cursor.execute("BEGIN IMMEDIATE")
         # The newest training record is the source of truth for the exam unit.
         latest_training = get_latest_training_record(cursor, name, id_last6)
         if latest_training:
@@ -4378,12 +4382,15 @@ def save_exam_record(data: dict):
             raise HTTPException(status_code=400, detail="缺少工作单位")
 
         # 服务端再次强制校验，避免绕过页面直接提交重复答卷。
-        passed = get_passing_exam_record(cursor, name, id_last6, exam_type)
+        attempts = get_exam_attempts(cursor, name, id_last6, exam_type)
+        passed = next((row for row in attempts if row['score'] >= EXAM_PASSING_SCORE), None)
         if passed:
             raise HTTPException(
                 status_code=409,
-                detail=f"您今天已在{exam_type}考试中取得{passed['score']}分，已合格，不能重新答题"
+                detail=f"您已在{exam_type}考试中取得{passed['score']}分，已合格，不能重新答题"
             )
+        if len(attempts) >= EXAM_MAX_ATTEMPTS:
+            raise HTTPException(status_code=409, detail="初考及补考均未通过，考试已结束")
 
         # 防刷题限制：同一姓名+单位+科目交卷后 2 分钟内不能再次提交。
         cursor.execute('''
@@ -4448,6 +4455,7 @@ def save_exam_record(data: dict):
                 "answered_count": answered_count,
                 "total_count": total_questions,
                 "passed": is_passed,
+                "can_retake": not is_passed and len(attempts) + 1 < EXAM_MAX_ATTEMPTS,
                 "need_sign": False,
                 "signed": True,
                 "signed_at": created_at_str,
