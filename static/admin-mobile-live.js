@@ -100,7 +100,8 @@
   }
   function photoUrl(path) {
     if (!path) return '';
-    return '/' + String(path).replace(/\\/g, '/').replace(/^\/+/, '');
+    var url = '/' + String(path).replace(/\\/g, '/').replace(/^\/+/, '');
+    return url.startsWith('/uploads/') ? url + '?token=' + encodeURIComponent(authToken()) : '';
   }
   function recordPhotoGroups(value) {
     try {

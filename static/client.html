@@ -986,7 +986,8 @@
     }
 
     function toHistoryPhotoUrl(path) {
-      return '/' + String(path || '').replace(/\\/g, '/');
+      const url = '/' + String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      return url.startsWith('/uploads/') ? url + '?token=' + encodeURIComponent(getSessionItem('token') || '') : '';
     }
 
     function renderHistoryPhotoItem(label, photoUrls) {
@@ -1058,7 +1059,7 @@
       const row = historyData.find(record => Number(record.id) === Number(id));
       if (!row) { showAlert('error', '未找到该人员信息，请刷新后重试。'); return; }
       const sitePhotos = getHistorySitePhotoGroups(row.site_photo_paths);
-      const headshotUrls = row.photo_path ? ['/' + String(row.photo_path).replace(/\\/g, '/')] : [];
+      const headshotUrls = row.photo_path ? [toHistoryPhotoUrl(row.photo_path)] : [];
       const idCardUrls = row.id_card ? [`/uploads/idcards/${encodeURIComponent(row.id_card)}.png?token=${encodeURIComponent(getSessionItem('token') || '')}`] : [];
       const examPhotos = getHistoryAssessmentPhotoUrls(row.latest_welding_exam_photo_paths);
       const ndtPhotos = getHistoryAssessmentPhotoUrls(row.latest_welding_ndt_photo_paths);
@@ -1159,7 +1160,7 @@
             }
             const safePhotoPath = row.photo_path ? row.photo_path.replace(/\\/g, '/') : '';
             const certificatePhotos = getHistorySitePhotoGroups(row.site_photo_paths);
-            const headshotUrls = safePhotoPath ? [`/${safePhotoPath}`] : [];
+            const headshotUrls = safePhotoPath ? [toHistoryPhotoUrl(safePhotoPath)] : [];
             const welderCertificateUrls = certificatePhotos.welderCertificate.map(toHistoryPhotoUrl);
             const specialOperationCertificateUrls = certificatePhotos.specialOperationCertificate.map(toHistoryPhotoUrl);
             const idCardUrls = row.id_card ? [`/uploads/idcards/${encodeURIComponent(row.id_card)}.png?token=${encodeURIComponent(getSessionItem('token') || '')}`] : [];
@@ -1607,7 +1608,7 @@
       // 回填照片预览
       const placeholder = document.getElementById('uploader-placeholder');
       const preview = document.getElementById('photo-preview');
-      preview.src = '/' + record.photo_path;
+      preview.src = toHistoryPhotoUrl(record.photo_path);
       preview.style.display = 'block';
       placeholder.style.display = 'none';
       compressedPhotoBlob = null;
@@ -1828,7 +1829,7 @@
           if (!Array.isArray(paths)) return;
           sitePhotoGroups[groupIndex] = paths
             .filter(path => typeof path === 'string' && path)
-            .map(path => ({ path, url: '/' + path.replace(/\\/g, '/') }));
+            .map(path => ({ path, url: toHistoryPhotoUrl(path) }));
           renderSitePhotoGroup(groupIndex);
         });
       } catch (err) {
@@ -2114,6 +2115,7 @@
       try {
         const response = await fetch('/api/ocr_idcard', {
           method: 'POST',
+          headers: { 'Authorization': getSessionItem('token') || '' },
           body: formData
         });
         const result = await response.json();

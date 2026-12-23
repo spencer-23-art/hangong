@@ -2290,7 +2290,7 @@
             
             var h = '';
             h += '<td style="text-align:center;"><input type="checkbox" class="restore-record-checkbox" value="' + r.id + '" ' + checkedAttr + ' onchange="handleSingleRestoreCheckboxChange(this,' + r.id + ')" onclick="event.stopPropagation()" style="width:18px;height:18px;cursor:pointer;"></td>';
-            h += '<td style="text-align:center;"><img src="/' + sp + '" class="table-img" onclick="zoomImage(this.src)"></td>';
+            h += '<td style="text-align:center;"><img src="' + escapeHtml(adminPhotoUrl(sp)) + '" class="table-img" onclick="zoomImage(this.src)"></td>';
             h += '<td>';
             h += '  <div style="display:flex;align-items:center;gap:6px;">';
             h += '    <strong style="font-weight:700;font-size:0.95rem;color:var(--text-main);">' + escapeHtml(r.name) + '</strong>';
@@ -2732,7 +2732,8 @@
     }
 
     function adminPhotoUrl(path) {
-      return '/' + String(path || '').replace(/\\/g, '/');
+      const url = '/' + String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      return url.startsWith('/uploads/') ? withAuthMediaToken(url) : '';
     }
 
     function renderAdminHistoryPhotoItem(label, photoUrls) {
@@ -2778,7 +2779,7 @@
         const checkedAttr = isChecked ? 'checked' : '';
         const safePhotoPath = r.photo_path ? r.photo_path.replace(/\\/g, '/') : '';
         const sitePhotos = getAdminSitePhotoGroups(r.site_photo_paths);
-        const headshotUrls = safePhotoPath ? [`/${safePhotoPath}`] : [];
+        const headshotUrls = safePhotoPath ? [adminPhotoUrl(safePhotoPath)] : [];
         const welderCertificateUrls = sitePhotos.welderCertificate.map(adminPhotoUrl);
         const specialOperationCertificateUrls = sitePhotos.specialOperationCertificate.map(adminPhotoUrl);
         const idCardUrls = r.id_card ? [`/uploads/idcards/${encodeURIComponent(r.id_card)}.png?token=${encodeURIComponent(token)}`] : [];
@@ -3636,7 +3637,7 @@
       const photoPreview = document.getElementById('detail-photo-preview');
       const photoPlaceholder = document.getElementById('detail-photo-placeholder');
       if (record.photo_path) {
-        photoPreview.src = '/' + record.photo_path.replace(/\\/g, '/');
+        photoPreview.src = adminPhotoUrl(record.photo_path);
         photoPreview.style.display = 'block';
         photoPlaceholder.style.display = 'none';
       } else {
@@ -3757,6 +3758,7 @@
       try {
         const response = await fetch('/api/ocr_idcard', {
           method: 'POST',
+          headers: { 'Authorization': token },
           body: formData
         });
         const result = await response.json();
@@ -4768,7 +4770,7 @@
 
     function withAuthMediaToken(url) {
       if (!url) return '';
-      if (url.startsWith('/uploads/idcards/') || url.startsWith('/uploads/signatures/') || url.startsWith('/uploads/cards/') || url.startsWith('/uploads/temp_ids/')) {
+      if (url.startsWith('/uploads/') && !new URL(url, location.origin).searchParams.has('token')) {
         return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token || '');
       }
       return url;
@@ -5912,7 +5914,7 @@
     <button class="app-tab" type="button" data-tab="config" aria-selected="false" onclick="switchAdminTab('config'); setMobileTab('config')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.1 2.1-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56v.1h-3v-.1A1.7 1.7 0 0 0 10.7 18.6a1.7 1.7 0 0 0-1.88.34l-.06.06-2.1-2.1.06-.06A1.7 1.7 0 0 0 7.06 15 1.7 1.7 0 0 0 5.5 14H5.4v-3h.1A1.7 1.7 0 0 0 7.06 10a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.1-2.1.06.06A1.7 1.7 0 0 0 10.7 6.36a1.7 1.7 0 0 0 1.03-1.56V4.7h3v.1a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.1 2.1-.06.06A1.7 1.7 0 0 0 19.4 10a1.7 1.7 0 0 0 1.56 1h.1v3h-.1A1.7 1.7 0 0 0 19.4 15Z"></path></svg><span class="app-tab-label">设置</span></button>
   </nav>
   <section id="mobile-admin-live" aria-label="培训管理移动端"></section>
-  <script src="/static/admin-mobile-live.js?v=1.0.18"></script>
+  <script src="/static/admin-mobile-live.js?v=1.0.19"></script>
 
 </body>
 </html>

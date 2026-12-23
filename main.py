@@ -31,6 +31,7 @@ import sqlite3
 import shutil
 import hmac
 import hashlib
+import secrets
 import uuid
 import time
 import zipfile
@@ -41,10 +42,12 @@ from typing import Optional
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
+from threading import Lock
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Header, Depends, Response, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 import numpy as np
 import openpyxl
 import csv
@@ -446,11 +449,18 @@ if not SECRET_KEY:
     print("[Warning] 未设置环境变量 PEIXUN_SECRET_KEY，已使用随机密钥（重启后所有登录将失效）。")
 
 def encrypt_pwd(raw_pwd: str) -> str:
-    salt = uuid.uuid4().hex
-    hashed = hashlib.sha256((raw_pwd + salt).encode('utf-8')).hexdigest()
-    return f"{salt}${hashed}"
+    salt = secrets.token_hex(16)
+    hashed = hashlib.scrypt(raw_pwd.encode('utf-8'), salt=bytes.fromhex(salt), n=32768, r=8, p=3, maxmem=64 * 1024 * 1024).hex()
+    return f"scrypt${salt}${hashed}"
 
 def verify_pwd(raw_pwd: str, stored_pwd_str: str) -> bool:
+    if stored_pwd_str.startswith('scrypt$'):
+        try:
+            _, salt, hashed = stored_pwd_str.split('$')
+            computed = hashlib.scrypt(raw_pwd.encode('utf-8'), salt=bytes.fromhex(salt), n=32768, r=8, p=3, maxmem=64 * 1024 * 1024).hex()
+            return hmac.compare_digest(computed, hashed)
+        except (ValueError, TypeError):
+            return False
     try:
         salt, hashed = stored_pwd_str.split("$")
         check_hashed = hashlib.sha256((raw_pwd + salt).encode('utf-8')).hexdigest()
@@ -548,7 +558,7 @@ def _resolve_user_from_token_or_header(token: Optional[str] = None, authorizatio
         user = cursor.fetchone()
     if not user:
         raise HTTPException(status_code=401, detail="请重新登录")
-    if user['status'] != 'approved' and user['role'] != 'admin':
+    if user['status'] != 'approved':
         raise HTTPException(status_code=403, detail="账号尚未被审批通过，请耐心等待")
     if require_admin and user['role'] != 'admin':
         raise HTTPException(status_code=403, detail="无管理员权限")
@@ -618,13 +628,19 @@ def validate_id_card(id_card: str) -> bool:
 
 # S2: 校验前端回传的身份证裁剪图路径确实位于 uploads/temp_ids 目录内，
 # 防止攻击者传任意服务器路径（如 peixun.db / 登记卡.docx）被复制并经 /uploads 公开下载。
-def safe_temp_id_path(path: str) -> bool:
+def safe_temp_id_path(path: str, user=None) -> bool:
     if not path:
         return False
     base = os.path.realpath(TEMP_IDS_DIR)
     real = os.path.realpath(path)
     # 必须在 temp_ids 目录之下，且文件真实存在
-    return real.startswith(base + os.sep) and os.path.isfile(real)
+    if not (real.startswith(base + os.sep) and os.path.isfile(real)):
+        return False
+    if user is None or user['role'] == 'admin':
+        return True
+    relative = os.path.relpath(real, os.getcwd()).replace(os.sep, '/')
+    with get_db() as conn:
+        return conn.execute('SELECT 1 FROM ocr_upload_owners WHERE path = ? AND user_id = ?', (relative, user['id'])).fetchone() is not None
 
 
 def _parse_cleanup_dates(start_date: str, end_date: str):
@@ -1112,19 +1128,19 @@ def init_db():
     )
     ''')
     
-    # 默认管理员
+    cursor.execute('CREATE TABLE IF NOT EXISTS ocr_upload_owners (path TEXT PRIMARY KEY, user_id INTEGER NOT NULL)')
+    cursor.execute('CREATE TABLE IF NOT EXISTS ocr_task_owners (task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL)')
+
+    # 新数据库只能通过环境变量设置初始管理员密码，禁止内置默认密码。
     cursor.execute("SELECT * FROM users WHERE username = 'admin'")
     if not cursor.fetchone():
+        initial_password = os.environ.get('HANGONG_INITIAL_ADMIN_PASSWORD', '')
+        if len(initial_password) < 12 or initial_password in ('admin123', 'admin1234'):
+            conn.close()
+            raise RuntimeError('首次初始化需要设置至少12位的 HANGONG_INITIAL_ADMIN_PASSWORD')
         cursor.execute(
             "INSERT INTO users (username, password, real_name, company, status, role) VALUES (?, ?, ?, ?, ?, ?)",
-            ('admin', encrypt_pwd('admin123'), '系统管理员', '管理部', 'approved', 'admin')
-        )
-        
-    cursor.execute("SELECT * FROM users WHERE username = 'admin2'")
-    if not cursor.fetchone():
-        cursor.execute(
-            "INSERT INTO users (username, password, real_name, company, status, role) VALUES (?, ?, ?, ?, ?, ?)",
-            ('admin2', encrypt_pwd('admin1234'), '普通管理员', '管理部', 'approved', 'admin')
+            ('admin', encrypt_pwd(initial_password), '系统管理员', '管理部', 'approved', 'admin')
         )
         
     # 检测并为 records 表添加 is_gate_downloaded 列自愈逻辑
@@ -1407,6 +1423,9 @@ if OCR_AVAILABLE:
 
 
 app = FastAPI(title="培训信息录入系统")
+# Uvicorn 原始访问日志包含完整 URL，历史客户端可能仍在查询参数中传 token。
+# 保留下方已脱敏的应用日志，禁止原始访问日志泄漏会话凭据。
+logging.getLogger('uvicorn.access').disabled = True
 
 # S2: CORS 来源限制，默认通配符兼容现有部署，生产环境通过环境变量 PEIXUN_CORS_ORIGINS 配置白名单
 _allowed_origins = os.environ.get("PEIXUN_CORS_ORIGINS", "*").split(",")
@@ -1437,17 +1456,51 @@ async def log_requests(request, call_next):
     sys.stdout.flush()
     return response
 
-# S3: 保护 uploads 下的敏感目录（身份证照片、登记卡 Word、临时身份证图），
-# 任何人访问这些资源必须携带有效 token，防止身份证照片被任意下载
+def _can_read_upload(user, path):
+    """按历史列表的单位共享规则限定上传文件，未归属的文件不得被普通用户读取。"""
+    if user['role'] == 'admin':
+        return True
+    parts = path.split('/')
+    company = (user['company'] or '').strip()
+    scope = "COALESCE(NULLIF(TRIM(r.company), ''), u.company, '') = ?" if company else 'r.user_id = ?'
+    principal = company or user['id']
+    with get_db() as conn:
+        cursor = conn.cursor()
+        base = 'SELECT r.id FROM records r LEFT JOIN users u ON r.user_id=u.id WHERE ' + scope + ' AND '
+        if len(parts) == 3 and parts[1] == 'idcards' and parts[2].endswith('.png'):
+            return cursor.execute(base + 'r.id_card = ?', (principal, parts[2][:-4])).fetchone() is not None
+        if len(parts) >= 4 and parts[1] in ('site_photos', 'welding_skill_exams') and parts[2].isdigit():
+            return cursor.execute(base + 'r.id = ?', (principal, int(parts[2]))).fetchone() is not None
+        if len(parts) == 2:
+            return cursor.execute(base + "(REPLACE(r.photo_path, CHAR(92), '/') = ? OR EXISTS (SELECT 1 FROM record_updates ru WHERE ru.record_id = r.id AND REPLACE(ru.photo_path, CHAR(92), '/') = ?))", (principal, path, path)).fetchone() is not None
+        if len(parts) == 3 and parts[1] == 'temp_ids':
+            return cursor.execute('SELECT 1 FROM ocr_upload_owners WHERE path = ? AND user_id = ?', (path, user['id'])).fetchone() is not None
+        if len(parts) == 3 and parts[1] == 'cards':
+            return cursor.execute(base + "(REPLACE(r.word_path, CHAR(92), '/') = ? OR REPLACE(r.certificate_path, CHAR(92), '/') = ?)", (principal, path, path)).fetchone() is not None
+        return False
+
+
+# 所有上传资源都必须检查真实账号与单位权限，而非只验证 token 签名。
 @app.middleware("http")
 async def protect_uploads(request, call_next):
     path = request.url.path
-    protected_prefixes = ("/uploads/idcards/", "/uploads/cards/", "/uploads/temp_ids/", "/uploads/signatures/")
-    if any(path.startswith(p) for p in protected_prefixes):
-        token = request.query_params.get("token") or request.headers.get("authorization")
-        if not token or not verify_token(token):
-            return JSONResponse(status_code=401, content={"detail": "未授权访问该资源"})
-    return await call_next(request)
+    if path == '/uploads' or path.startswith('/uploads/'):
+        headers = {'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
+        token = request.headers.get('authorization') or request.query_params.get('token')
+        try:
+            user = await run_in_threadpool(_resolve_user_from_token_or_header, token)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={'detail': '未授权访问该资源'}, headers=headers)
+        relative_path = path.lstrip('/')
+        if any(p in ('', '.', '..') for p in relative_path.split('/')) or '\\' in relative_path or not await run_in_threadpool(_can_read_upload, user, relative_path):
+            return JSONResponse(status_code=403, content={'detail': '无权访问该资源'}, headers=headers)
+        response = await call_next(request)
+        response.headers.update(headers)
+        return response
+    response = await call_next(request)
+    response.headers.setdefault('Referrer-Policy', 'no-referrer')
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    return response
 
 # 身份证解析逻辑
 def parse_id_card(id_card_num):
@@ -1489,7 +1542,7 @@ def get_current_user(authorization: str = Header(None)):
         if not user:
             raise HTTPException(status_code=401, detail="请重新登录")
 
-        if user['status'] != 'approved' and user['role'] != 'admin':
+        if user['status'] != 'approved':
             raise HTTPException(status_code=403, detail="账号尚未被审批通过，请耐心等待")
 
         return user
@@ -1548,6 +1601,26 @@ def register(username: str = Form(...), password: str = Form(...), real_name: st
     finally:
         conn.close()
 
+_login_attempts = {}
+_login_attempts_lock = Lock()
+
+
+def _limit_login(client_ip, username):
+    now = time.monotonic()
+    key = (client_ip, username)
+    with _login_attempts_lock:
+        if len(_login_attempts) >= 2048:
+            for old_key, attempts in list(_login_attempts.items()):
+                if not attempts or now - attempts[-1] >= 900:
+                    _login_attempts.pop(old_key, None)
+            if len(_login_attempts) >= 4096 and key not in _login_attempts:
+                raise HTTPException(status_code=429, detail='登录请求过多，请稍后再试')
+        attempts = [t for t in _login_attempts.get(key, []) if now - t < 900]
+        if len(attempts) >= 10:
+            raise HTTPException(status_code=429, detail='登录尝试过多，请15分钟后重试')
+        _login_attempts[key] = attempts + [now]
+
+
 @app.post("/api/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...), remember: str = Form("false")):
     client_ip = request.client.host if request.client else "unknown"
@@ -1556,6 +1629,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
     # 清理输入的前后空格，防止用户复制时带入不可见字符，与注册行为保持一致
     username_clean = username.strip()
     password_clean = password.strip()
+    _limit_login(client_ip, username_clean)
     
     # S7: 日志不再记录用户名明文，仅记录 IP 便于排查
     print(f"[Login] 尝试登录 (IP={client_ip})")
@@ -1580,17 +1654,20 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         conn.close()
         raise HTTPException(status_code=400, detail="用户名或密码错误")
 
-    # 平滑升级明文密码
-    if '$' not in user['password']:
+    with _login_attempts_lock:
+        _login_attempts.pop((client_ip, username_clean), None)
+
+    # 旧密码哈希在成功登录后平滑升级，不要求现有用户重新设置密码。
+    if not user['password'].startswith('scrypt$'):
         try:
-            cursor.execute("UPDATE users SET password = ? WHERE id = ?", (encrypt_pwd(password), user['id']))
+            cursor.execute("UPDATE users SET password = ? WHERE id = ? AND password = ?", (encrypt_pwd(password_clean), user['id'], user['password']))
             conn.commit()
         except Exception:
             pass
 
     conn.close()
 
-    if user['status'] == 'pending' and user['role'] != 'admin':
+    if user['status'] == 'pending':
         return {"code": 300, "message": "您的注册申请正在审批中，暂无法登录。"}
 
     if user['status'] == 'rejected':
@@ -1886,8 +1963,16 @@ def admin_update_region(
     conn.close()
     return {"code": 200, "message": "区域权限更改成功"}
 
+def _register_ocr_crop(result, user_id):
+    path = (result or {}).get('temp_id_card_img')
+    if path and safe_temp_id_path(path):
+        with get_db() as conn:
+            conn.execute('INSERT OR IGNORE INTO ocr_upload_owners (path, user_id) VALUES (?, ?)', (path.replace('\\', '/'), user_id))
+            conn.commit()
+
+
 @app.post("/api/ocr_idcard")
-async def api_ocr_idcard(file: UploadFile = File(...)):
+async def api_ocr_idcard(file: UploadFile = File(...), current_user = Depends(get_current_user)):
     temp_ids_dir = "uploads/temp_ids"
     os.makedirs(temp_ids_dir, exist_ok=True)
     
@@ -1928,6 +2013,7 @@ async def api_ocr_idcard(file: UploadFile = File(...)):
         if result and "id_number" in result and "id_card" not in result:
             result["id_card"] = result["id_number"]
             
+        _register_ocr_crop(result, current_user['id'])
         return {"code": 200, **result}
     except HTTPException:
         if os.path.exists(temp_path):
@@ -1943,7 +2029,7 @@ async def api_ocr_idcard(file: UploadFile = File(...)):
 
 # 新接口一：提交异步 OCR 任务
 @app.post("/idcard/ocr")
-async def submit_ocr_task(file: UploadFile = File(...)):
+async def submit_ocr_task(file: UploadFile = File(...), current_user = Depends(get_current_user)):
     ext = os.path.splitext(file.filename)[1].lower()
     if ext not in ['.jpg', '.jpeg', '.png', '.bmp']:
         raise HTTPException(status_code=400, detail="Unsupported image format. Allowed: jpg, jpeg, png, bmp")
@@ -1964,6 +2050,9 @@ async def submit_ocr_task(file: UploadFile = File(...)):
             
         from app.tasks import ocr_idcard_task
         task = ocr_idcard_task.delay(temp_path)
+        with get_db() as conn:
+            conn.execute('INSERT INTO ocr_task_owners (task_id, user_id) VALUES (?, ?)', (task.id, current_user['id']))
+            conn.commit()
         return {"task_id": task.id}
     except HTTPException:
         if os.path.exists(temp_path):
@@ -1979,12 +2068,16 @@ async def submit_ocr_task(file: UploadFile = File(...)):
 
 # 新接口二：查询异步 OCR 任务结果
 @app.get("/idcard/result/{task_id}")
-async def get_ocr_result(task_id: str):
+async def get_ocr_result(task_id: str, current_user = Depends(get_current_user)):
+    with get_db() as conn:
+        if not conn.execute('SELECT 1 FROM ocr_task_owners WHERE task_id = ? AND user_id = ?', (task_id, current_user['id'])).fetchone():
+            raise HTTPException(status_code=404, detail='识别任务不存在')
     from celery.result import AsyncResult
     from app.celery_app import celery_app
     res = AsyncResult(task_id, app=celery_app)
     
     if res.status == 'SUCCESS':
+        _register_ocr_crop(res.result, current_user['id'])
         return {
             "status": "success",
             "data": res.result
@@ -2001,13 +2094,7 @@ async def get_ocr_result(task_id: str):
 
 @app.get("/api/record/download_word/{record_id}")
 def download_word(record_id: int, token: str = None, authorization: str = Header(None)):
-    auth_token = token or authorization
-    if not auth_token:
-        raise HTTPException(status_code=401, detail="请重新登录")
-
-    user_info = verify_token(auth_token)
-    if not user_info:
-        raise HTTPException(status_code=401, detail="请重新登录")
+    user_info = _resolve_user_from_token_or_header(token, authorization)
         
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -2095,10 +2182,7 @@ def download_word(record_id: int, token: str = None, authorization: str = Header
 
 @app.get("/api/record/download_info_card/{record_id}")
 def download_info_card(record_id: int, token: str = None, authorization: str = Header(None)):
-    auth_token = token or authorization
-    user_info = verify_token(auth_token) if auth_token else None
-    if not user_info:
-        raise HTTPException(status_code=401, detail="请重新登录")
+    user_info = _resolve_user_from_token_or_header(token, authorization)
     with get_db() as conn:
         cursor = conn.cursor()
         requester_company = ''
@@ -2237,7 +2321,7 @@ async def create_record(
     # 自动生成登记卡 Word
     word_path = None
     perm_id_img_path = None
-    if safe_temp_id_path(id_card_img_path):
+    if safe_temp_id_path(id_card_img_path, current_user):
         try:
             # 持久化身份证照片
             idcard_save_dir = "uploads/idcards"
@@ -2400,6 +2484,8 @@ def get_user_records(name: str = None, record_status: str = None, current_user =
 
 @app.get("/api/welding-skill-exam/status")
 def get_welding_skill_exam_status(record_id: int, current_user = Depends(get_current_user)):
+    if not _can_read_upload(current_user, f'uploads/welding_skill_exams/{record_id}/status'):
+        raise HTTPException(status_code=403, detail='无权查看该人员考试状态')
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT id, name, user_id FROM records WHERE id = ?", (record_id,))
@@ -2813,7 +2899,7 @@ async def update_record(
         
         # 3. 身份证照临时裁剪路径暂存
         temp_id_card_img_path = None
-        if safe_temp_id_path(id_card_img_path):
+        if safe_temp_id_path(id_card_img_path, current_user):
             temp_id_card_img_path = id_card_img_path
             
         # 4. 插入修改申请表
@@ -2861,7 +2947,7 @@ async def update_record(
     perm_id_img_path = os.path.join(idcard_save_dir, f"{id_card}.png").replace('\\', '/')
     
     # 1. 检查是否有新上传并裁剪的身份证
-    if safe_temp_id_path(id_card_img_path):
+    if safe_temp_id_path(id_card_img_path, current_user):
         try:
             # 覆盖原永久照片
             shutil.copy2(id_card_img_path, perm_id_img_path)
@@ -5136,6 +5222,9 @@ def update_admin_password(
     new_password: str = Form(...),
     admin = Depends(get_admin_user)
 ):
+    new_password = new_password.strip()
+    if len(new_password) < 12 or new_password in ('admin123', 'admin1234'):
+        raise HTTPException(status_code=400, detail='管理员新密码至少需要12位，不能使用默认密码')
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     try:

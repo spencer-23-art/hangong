@@ -510,6 +510,7 @@
       try {
         const response = await fetch('/api/ocr_idcard', {
           method: 'POST',
+          headers: { 'Authorization': sessionStorage.getItem('token') || localStorage.getItem('token') || '' },
           body: formData
         });
         const result = await response.json();

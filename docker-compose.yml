@@ -29,6 +29,7 @@ services:
       - "9000:8000"
     environment:
       HANGONG_SECRET_KEY: ${HANGONG_SECRET_KEY:?Set HANGONG_SECRET_KEY in .env}
+      HANGONG_INITIAL_ADMIN_PASSWORD: ${HANGONG_INITIAL_ADMIN_PASSWORD:-}
       REDIS_URL: redis://hangong-redis:6379/0
       DB_PATH: hangong.db
     volumes:
