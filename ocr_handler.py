@@ -2,9 +2,7 @@ import os
 import re
 import uuid
 import shutil
-import time
 import datetime
-import sqlite3
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
@@ -13,7 +11,7 @@ from docx.shared import Inches
 from modelscope import snapshot_download
 from rapidocr_onnxruntime import RapidOCR
 from app.postprocess import NATIONS
-from app.config import DB_PATH, UPLOAD_DIR, TEMP_IDS_DIR, CARDS_DIR, IDCARD_SAVE_DIR
+from app.config import UPLOAD_DIR, TEMP_IDS_DIR, CARDS_DIR
 
 
 # ================= 1. PP-OCRv6 Tiny 模型加载与 OCR 引擎 =================
@@ -1179,63 +1177,4 @@ def generate_record_card(record_data, id_card_img_path):
     doc.save(output_path)
     return output_path
 
-# ================= 5. 定期清理守护线程 =================
-def cleanup_old_words():
-    now = time.time()
-    one_month_ago = now - 30 * 24 * 3600  # 一个月前 (30天)
-    
-    import glob
-    
-    # 1. 扫描 cards 目录下的 docx，并更新数据库
-    if os.path.exists(CARDS_DIR):
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        for docx_file in glob.glob(os.path.join(CARDS_DIR, "*.docx")):
-            try:
-                mtime = os.path.getmtime(docx_file)
-                if mtime < one_month_ago:
-                    os.remove(docx_file)
-                    filename = os.path.basename(docx_file)
-                    cursor.execute("UPDATE records SET word_path = NULL WHERE word_path LIKE ?", (f"%{filename}",))
-                    print(f"[Cleanup] 已成功自动清理 30 天前的登记卡 Word 文件: {filename}")
-            except Exception as e:
-                print(f"[Error] 自动清理文件 {docx_file} 失败: {e}")
-        conn.commit()
-        conn.close()
-        
-    # 2. 扫描 idcards 目录下的裁剪后持久化身份证照片，也仅保留一个月
-    if os.path.exists(IDCARD_SAVE_DIR):
-        for id_img_file in glob.glob(os.path.join(IDCARD_SAVE_DIR, "*")):
-            try:
-                mtime = os.path.getmtime(id_img_file)
-                if mtime < one_month_ago:
-                    os.remove(id_img_file)
-                    print(f"[Cleanup] 已成功自动清理 30 天前的身份证裁剪照片: {os.path.basename(id_img_file)}")
-            except Exception as e:
-                print(f"[Error] 自动清理身份证照片 {id_img_file} 失败: {e}")
-                
-    # 3. 扫描 temp_ids 目录下的临时身份证照片，删除超过 1 天的
-    if os.path.exists(TEMP_IDS_DIR):
-        one_day_ago = now - 24 * 3600
-        for temp_img in glob.glob(os.path.join(TEMP_IDS_DIR, "*")):
-            try:
-                mtime = os.path.getmtime(temp_img)
-                if mtime < one_day_ago:
-                    os.remove(temp_img)
-                    print(f"[Cleanup] 已成功自动清理超过 1 天的临时身份证照片: {os.path.basename(temp_img)}")
-            except Exception as e:
-                print(f"[Error] 自动清理临时图片 {temp_img} 失败: {e}")
-
-def start_cleanup_thread():
-    def loop():
-        while True:
-            try:
-                cleanup_old_words()
-            except Exception as e:
-                print(f"[Error] Cleanup thread exception: {e}")
-            time.sleep(12 * 3600)  # 每 12 小时检查一次
-            
-    import threading
-    t = threading.Thread(target=loop, daemon=True)
-    t.start()
-    print("[Info] 过期登记卡清理守护线程已成功开启（周期: 12小时）。")
+# 人员档案没有自动过期时间。资料清理必须由主管理员主动确认。

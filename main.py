@@ -60,7 +60,7 @@ from reportlab.lib.utils import ImageReader
 
 # 引入 OCR 核心
 try:
-    from ocr_handler import ocr_idcard_process, generate_record_card, start_cleanup_thread
+    from ocr_handler import ocr_idcard_process, generate_record_card
     OCR_AVAILABLE = True
 except Exception as e:
     OCR_AVAILABLE = False
@@ -73,8 +73,6 @@ except Exception as e:
     def generate_record_card(*args, **kwargs):
         raise HTTPException(status_code=500, detail="登记卡生成功能不可用，请联系管理员")
         
-    def start_cleanup_thread(*args, **kwargs):
-        pass
 
 
 # D6: 统一从 app.config 引用路径常量，避免多处重复定义
@@ -1406,10 +1404,6 @@ if OCR_AVAILABLE:
     except Exception as e:
         print(f"[Warning] Startup preloading OCR model failed: {e}")
     
-    try:
-        start_cleanup_thread()
-    except Exception as e:
-        print(f"[Warning] Failed to start cleanup thread: {e}")
 
 
 app = FastAPI(title="培训信息录入系统")
@@ -2086,7 +2080,7 @@ def download_word(record_id: int, token: str = None, authorization: str = Header
             print(f"Error regenerating word card on download: {e}")
             
     if not word_path or not os.path.exists(word_path):
-        raise HTTPException(status_code=404, detail="该登记卡 Word 文件不存在或已被删除（仅保存一周）")
+        raise HTTPException(status_code=404, detail="该登记卡 Word 文件不存在或已被删除")
         
     raw_name = row['name'] or "用户"
     download_filename = f"{raw_name}登记卡.docx"
