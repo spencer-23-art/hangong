@@ -8,8 +8,7 @@ modelscope
 opencv-python-headless
 pyyaml
 numpy
-celery
-redis<5.0.0
+celery[redis]
 Pillow
 aiofiles
 document-preprocessor
